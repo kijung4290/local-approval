@@ -307,7 +307,11 @@ export function documents(ctx) {
       'COALESCE(SUM(CASE WHEN ' + buckets[key] + ' THEN 1 ELSE 0 END), 0) AS ' + key).join(', ')} ${from} WHERE ${participant}`, viewer(actor));
   }
 
+  // 관리자가 처음에 빠뜨리기 쉬운 설정. 모두 마치면 대시보드에서 사라진다.
+  const setupTips = () => ({ alone: get('SELECT count(*) AS n FROM users WHERE active = 1').n < 2, noFinal: !ctx.options().finalPosition, noInfo: !ctx.orgInfo().address });
+
   const dashboard = (actor) => ({
+    ...(actor.role === 'admin' ? { tips: setupTips() } : {}),
     counts: counts(actor), inbox: listing(actor, { box: 'inbox' }).items.slice(0, 6),
     progress: listing(actor, { box: 'progress' }).items.slice(0, 5), recent: listing(actor, { box: 'all' }).items.slice(0, 7)
   });

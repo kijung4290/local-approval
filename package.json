@@ -1,6 +1,6 @@
 {
   "name": "local-approval",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "기관 안에서 PC 한 대에 보관하며 쓰는 전자결재",
   "author": "parkjuim",
   "license": "MIT",

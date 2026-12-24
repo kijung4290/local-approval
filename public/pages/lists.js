@@ -24,6 +24,9 @@ export async function home(content) {
     <div class="inbox-copy"><strong>${when(doc.urgent, '<b class="urgent-mark">긴급</b> ')}${esc(doc.title)}</strong><small>${esc([doc.author, formName(doc.form), doc.amount ? money(doc.amount) : ''].filter(Boolean).join(' · '))}</small></div><time>${clock(doc.updated)}</time></a>`;
   const waiting = (doc) => `<a class="inbox-row" href="${href(doc.id)}"><div class="inbox-copy"><strong>${esc(doc.title)}</strong><small>${doc.held ? '보류 · ' + esc(doc.held) : esc(doc.waiting) + ' 차례'}</small></div><time>${clock(doc.updated)}</time></a>`;
   const shortcuts = ['expense', 'purchase', 'leave', 'trip', 'memo'];
+  const { tips = {} } = data;
+  const guide = [tips.alone && ['#admin/users', '직원 등록', '함께 결재할 직원 계정을 만듭니다. 엑셀에서 붙여 넣을 수 있습니다.'], tips.noFinal && ['#admin/office', '마지막 결재자 직위 정하기', '정하지 않으면 기안자가 짠 결재선 그대로 결재가 끝납니다. 예: 관장'],
+    tips.noInfo && ['#admin/office', '기관 정보 입력', '주소·전화·발신명의를 적으면 공문 아래쪽에 들어갑니다.']].filter(Boolean);
   const extra = [data.counts.review ? '<a class="notice" href="#list/review">부재 중 대결로 처리된 문서 <b>' + data.counts.review + '건</b>을 확인해 주세요.</a>' : '',
     data.counts.dispatch && isRole('admin', 'clerk') ? '<a class="notice" href="#registers/outgoing">발송 처리할 공문이 <b>' + data.counts.dispatch + '건</b> 있습니다.</a>' : ''].join('');
   content.innerHTML = `${heading('업무 대시보드', '기안과 결재 현황을 확인하세요.', newLink(), day(state.session.today))}
@@ -31,6 +34,7 @@ export async function home(content) {
       <h2>${data.counts.inbox ? '검토할 문서가 <em>' + data.counts.inbox + '건</em> 있습니다' : '검토할 문서가 없습니다'}</h2>
       <a class="button hero-button" href="#list/inbox">결재 대기함 열기</a></div>
       <div class="folio" aria-hidden="true"><i></i><i></i><i></i></div></section>
+    ${when(guide.length, panel('시작 전에 확인해 주세요', '<div class="shortcut-list">' + guide.map(([link, name, text]) => `<a href="${link}"><span class="category-icon finance">${icon('gear')}</span><span><strong>${name}</strong><small>${text}</small></span><span class="shortcut-add" aria-hidden="true">›</span></a>`).join('') + '</div>'))}
     ${when(extra, '<div class="notice-row">' + extra + '</div>')}
     <div class="stat-grid">${cards.map(([key, label, sub, count]) => `<a href="#list/${key}" class="stat"><span class="stat-title">${icon(boxes[key][1])}${label}</span><strong>${data.counts[count || key]}<small>건</small></strong><span class="stat-note">${sub}</span></a>`).join('')}</div>
     <div class="overview-grid">

@@ -30,8 +30,11 @@ test('기본 결재선에서 빠진 사람을 알려 준다', (t) => {
 
 test('최종 결재자 직위에 있는 사람도 기안할 수 있다', (t) => {
   const { store, admin, manager, director } = office(t);
+  assert.equal(store.dashboard(admin).tips.noFinal, true);
+  assert.equal(store.dashboard(manager).tips, undefined);
   store.saveOptions(admin, { numbering: 'category', numberAt: 'final', finalPosition: '관장' });
   assert.equal(send(store, director, 'memo', {}, line(manager)).status, 'pending');
+  assert.equal(store.dashboard(admin).tips.noFinal, false);
 });
 
 test('관련 문서 기록은 상신할 때 남고 인사 문서 제목은 드러나지 않는다', (t) => {
