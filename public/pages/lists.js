@@ -24,7 +24,7 @@ export async function home(content) {
   const row = (doc) => `<a class="inbox-row" href="${href(doc.id)}">${clay(categoryClay[doc.category])}
     <div class="inbox-copy"><strong>${when(doc.urgent, '<b class="urgent-mark">긴급</b> ')}${esc(doc.title)}</strong><small>${esc([doc.author, formName(doc.form), doc.amount ? money(doc.amount) : ''].filter(Boolean).join(' · '))}</small></div><time>${clock(doc.updated)}</time></a>`;
   const waiting = (doc) => `<a class="inbox-row" href="${href(doc.id)}"><div class="inbox-copy"><strong>${esc(doc.title)}</strong><small>${doc.held ? '보류 · ' + esc(doc.held) : esc(doc.waiting) + ' 차례'}</small></div><time>${clock(doc.updated)}</time></a>`;
-  const shortcuts = ['pdfdoc', 'expense', 'leave', 'trip', 'memo'].filter((key) => forms()[key].active !== false || forms()[key].next);
+  const shortcuts = ['internal', 'pdfdoc', 'expense', 'leave', 'trip', 'memo'].filter((key) => forms()[key].active !== false || forms()[key].next);
   const { tips = {} } = data;
   const guide = [tips.alone && ['#admin/users', '직원 등록', '함께 결재할 직원 계정을 만듭니다. 엑셀에서 붙여 넣을 수 있습니다.'], tips.noFinal && ['#admin/office', '마지막 결재자 직위 정하기', '정하지 않으면 기안자가 짠 결재선 그대로 결재가 끝납니다. 예: 관장'],
     tips.noInfo && ['#admin/office', '기관 정보 입력', '주소·전화·발신명의를 적으면 공문 아래쪽에 들어갑니다.']].filter(Boolean);

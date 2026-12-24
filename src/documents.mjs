@@ -1,4 +1,4 @@
-import { accesses, categories, disclosures, retentions, stepKinds } from '../public/catalog.js';
+import { accesses, categories, disclosures, factTypes, retentions, stepKinds } from '../public/catalog.js';
 import { cleanModel, plain } from '../public/rich.js';
 import { Problem, cleanFileName, date, halfUnits, integer, now, parse, pick, sha256, text, today, yearNow } from './util.mjs';
 
@@ -165,7 +165,7 @@ export function documents(ctx) {
       const disclosure = pick(input.disclosure ?? old?.disclosure ?? '비공개', disclosures, '공개 구분');
       // PDF 서류 결재는 업무 구분을 기안자가 고른다. 결재란 자리는 쪽 크기에 대한 비율로 저장한다.
       const category = form.paper ? pick(input.category ?? old?.category ?? 'general', Object.keys(categories), '업무 구분') : form.category;
-      const layout = form.paper && input.layout ? JSON.stringify({ box: { ...ctx.cleanBox(input.layout.box, 200, '결재란'), align: 'right' }, room: input.layout.room === true }) : old?.paper_layout || '';
+      const layout = form.paper && input.layout ? JSON.stringify({ box: { ...ctx.cleanBox(input.layout.box, 200, '결재란'), align: 'right' }, room: input.layout.room === true, ...(input.layout.facts ? { facts: ctx.cleanBox(input.layout.facts, 200, '문서 정보표') } : {}) }) : old?.paper_layout || '';
       const access = category === 'hr' ? 'line' : pick(input.access ?? old?.access ?? 'line', Object.keys(accesses), '열람 범위');
       const folder = input.folder_id ? get('SELECT id FROM folders WHERE id = ?', integer(input.folder_id, '문서철'))?.id : null;
       if (input.folder_id && !folder) throw new Problem('문서철을 찾을 수 없습니다.');
@@ -212,8 +212,8 @@ export function documents(ctx) {
   // 문서의 바탕이 되는 PDF: 기안자가 올린 서류이거나, 관리자가 만든 PDF 양식이다.
   function pdfOf(doc) {
     if (!doc.paper_id) return formOf(doc.form)?.pdf || null;
-    const { box, room } = parse(doc.paper_layout, {});
-    return { url: '/api/documents/' + doc.id + '/files/' + doc.paper_id + '?preview=1', sizes: parse(doc.paper_sizes, []), marks: box ? [{ type: 'signTable', ...box }] : [], stamp: true, room: room && box ? box.page : 0, paper: true };
+    const { box, room, facts } = parse(doc.paper_layout, {});
+    return { url: '/api/documents/' + doc.id + '/files/' + doc.paper_id + '?preview=1', sizes: parse(doc.paper_sizes, []), marks: box ? [{ type: 'signTable', ...box }, ...(facts ? [{ type: 'facts', rows: Object.keys(factTypes), ...facts }] : [])] : [], stamp: true, room: room && box ? box.page : 0, paper: true };
   }
   // 관련 문서는 그 문서를 결재하는 사람이 근거를 확인하도록 여는 것이다. 참조자나 같은 부서 사람에게까지 열리지는 않는다.
   const linkedVisible = (id, via, actor) => Boolean(via && get('SELECT 1 FROM links WHERE document_id = ? AND linked_id = ?', via, id) && canView(actor, via) &&
@@ -358,9 +358,11 @@ export function documents(ctx) {
       verifyComplete(doc, fields);
       if (formOf(doc.form).paper) {
         if (!doc.paper_id) throw new Problem('결재받을 PDF 서류를 올려 주세요.');
-        const { box } = parse(doc.paper_layout, {});
-        if (!box || box.page > parse(doc.paper_sizes, []).length) throw new Problem('결재란 자리를 정해 주세요.');
+        const { box, facts } = parse(doc.paper_layout, {});
+        const pages = parse(doc.paper_sizes, []).length;
+        if (!box || box.page > pages || facts?.page > pages) throw new Problem('결재란 자리를 정해 주세요.');
       }
+      if (formOf(doc.form).attach && !filesOf(id).length) throw new Problem('결재받을 파일을 첨부해 주세요.');
       const line = lineOf(id);
       if (!line.some((step) => step.kind === 'approve')) throw new Problem('결재자를 한 명 이상 지정해 주세요.');
       if (line.at(-1).kind !== 'approve') throw new Problem('결재선의 마지막은 협조가 아닌 결재여야 합니다.');
@@ -401,7 +403,7 @@ export function documents(ctx) {
       .map((file) => [file.id, file.filename, sha256(file.data)]);
     // PDF 양식은 바탕이 된 PDF가 바뀌지 않았는지도 함께 확인한다. 나머지 양식의 계산 방식은 예전 그대로다.
     const { pdf, fields: slots } = formOf(doc.form) || {};
-    const paper = doc.paper_id ? [doc.paper_id, doc.paper_layout] : pdf ? [sha256(ctx.formFile(pdf.file).data), pdf.marks, pdf.stamp, slots] : [];
+    const paper = doc.paper_id ? [doc.paper_id, doc.paper_layout] : pdf ? [sha256(ctx.formFile(pdf.file).data), pdf.marks, pdf.stamp, slots, ...(pdf.room ? [pdf.room] : [])] : [];
     return sha256(JSON.stringify([doc.number, doc.form, doc.author_id, doc.title, doc.body, doc.rich, doc.fields, doc.revision, doc.submitted, doc.approved, steps.map(Object.values), files, ...paper]));
   }
 

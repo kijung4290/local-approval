@@ -17,7 +17,8 @@ const code = `
   const page = await (await fetch(host.address + '/')).text();
   const session = await (await fetch(host.address + '/api/session')).json();
   if (!page.includes('전자결재') || session.application !== 'welfare-local-approval' || host.store.budgets().length !== 3) throw new Error('응답이 다릅니다.');
-  for (const path of ['/pdfjs/pdf.min.mjs', '/pdfjs/pdf.worker.min.mjs', '/pdfjs/cmaps/KSC-EUC-H.bcmap', '/fonts/PretendardVariable.woff2', '/img/icon-document.svg']) {
+  const { libs } = await import('${asar}/public/libs.js');
+  for (const path of [libs.rhwp + 'rhwp.js', libs.rhwp + 'rhwp_bg.wasm', libs.docx, libs.zip, libs.numfmt, '/pdfjs/pdf.min.mjs', '/pdfjs/pdf.worker.min.mjs', '/pdfjs/cmaps/KSC-EUC-H.bcmap', '/fonts/PretendardVariable.woff2', '/img/icon-document.svg']) {
     if ((await fetch(host.address + path)).status !== 200) throw new Error('빠진 파일: ' + path);
   }
   const { pageSizes, composePdf } = await import('${asar}/src/pdf.mjs');

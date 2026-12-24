@@ -1,4 +1,5 @@
 import { categories, retentionLabel, statuses } from './catalog.js';
+import { sweep } from './keep.js';
 import { day, esc, money } from './paper.js';
 
 export { day, esc, money, retentionLabel };
@@ -64,6 +65,13 @@ export async function api(path, method = 'GET', data) {
   if (!response.ok) throw new HttpError(response.status, json.error || '요청을 처리할 수 없습니다.');
   return json;
 }
+// 첨부파일의 내용을 받아 온다. 뷰어가 화면에서 바로 그린다.
+export async function fileBytes(url) {
+  let response;
+  try { response = await fetch(url); } catch { throw new HttpError(0, '보관 PC에 연결할 수 없습니다. 잠시 뒤 다시 열어 주세요.'); }
+  if (!response.ok) throw new HttpError(response.status, (await response.json().catch(() => ({}))).error || '파일을 불러오지 못했습니다.');
+  return new Uint8Array(await response.arrayBuffer());
+}
 export const upload = (path, file, name) => api(path + (name ? '?' + qs({ name }) : ''), 'POST', file.slice(0, file.size, 'application/octet-stream'));
 
 let toastTimer;
@@ -105,12 +113,19 @@ export const buttons = (label, secondary = '취소') => `<div class="form-action
 
 export function modal(title, html, wide = false) {
   if (dialog.open) dialog.close();
-  dialog.classList.toggle('wide', wide);
+  dialog.classList.toggle('wide', Boolean(wide));
+  dialog.classList.toggle('full', wide === 'full');
   dialog.innerHTML = `<div class="modal-head"><h2 id="modal-title">${esc(title)}</h2><button class="icon-button" data-close type="button" aria-label="닫기">×</button></div>${html}`;
   dialog.querySelectorAll('[data-close]').forEach((button) => button.addEventListener('click', () => dialog.close()));
   dialog.showModal();
   return dialog;
 }
+
+// 닫은 창의 뷰어가 메모리에 남지 않게 비운다. 이어서 다른 창을 띄웠으면 그대로 둔다.
+dialog.addEventListener('close', () => { if (!dialog.open) dialog.textContent = ''; sweep(); });
+
+// 첨부파일을 창 가득 크게 볼 자리를 만든다.
+export const bigStage = (name) => modal(name, '<div class="big-stage"></div>', 'full').querySelector('.big-stage');
 
 // 한 번 더 확인하거나 의견·날짜 등을 받는 작은 창.
 export function ask(title, label, body, callback) {

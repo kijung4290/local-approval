@@ -1,5 +1,6 @@
 import { roles } from './catalog.js';
 import { actionForm, api, buttons, clay, clock, day, dialog, empty, err, esc, events, field, heading, href, icon, isRole, modal, notify, pathList, root, shell as desktop, state, user, when } from './core.js';
+import { sweep } from './keep.js';
 import { compose } from './pages/compose.js';
 import { details } from './pages/document.js';
 import { financePage, calendarPage, hrPage, registerPage } from './pages/ledgers.js';
@@ -245,6 +246,7 @@ async function render(quiet = false) {
     content.innerHTML = heading('문제를 확인해 주세요', error.message, '<a class="button" href="#home">대시보드로</a>');
   }
   content.setAttribute('aria-busy', 'false');
+  sweep();
   return undefined;
 }
 
@@ -259,6 +261,8 @@ async function renderSession(quiet = false) {
   }
 }
 
+// 정해진 칸이 아닌 곳에 파일을 떨어뜨려도 화면이 그 파일로 바뀌지 않게 한다.
+['dragover', 'drop'].forEach((name) => window.addEventListener(name, (event) => event.preventDefault()));
 window.addEventListener('beforeunload', (event) => { if (state.dirty) event.preventDefault(); });
 // 메뉴, 알림, 뒤로 가기 가운데 무엇으로 옮기든 쓰던 글이 있으면 한 번 물어본다.
 let staying = false;

@@ -16,6 +16,11 @@ files:
   - "!node_modules/pdfjs-dist/legacy/build/{pdf.mjs,pdf.worker.mjs,*.map,*.sandbox*,*.renderer*,*.d.mts}"
   - "!node_modules/pdf-lib/{src,ts3.4,es,dist}/**"
   - "!node_modules/@napi-rs/**"
+  # 첨부파일 뷰어는 브라우저가 쓰는 파일만 넣는다.
+  - "!node_modules/docx-preview/dist/{docx-preview.js,docx-preview.mjs,docx-preview.min.mjs}"
+  - "!node_modules/numfmt/{API.md,dist/*.cjs,dist/*.d.*}"
+  - "!node_modules/jszip/{dist/jszip.js,vendor}"
+  - "!node_modules/@rhwp/core/*.d.ts"
   - "!**/*.map"
 electronLanguages: [ko, en-US]
 win:

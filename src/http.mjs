@@ -4,13 +4,16 @@ import { hostname } from 'node:os';
 import { readFile, readdir } from 'node:fs/promises';
 import { extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
+import { libs } from '../public/libs.js';
 import { application, isLoopback, isPrivate, localAddresses } from './network.mjs';
 import { fileLimit } from './documents.mjs';
 import { pageSizes, paperLimit, pdfLimit, solidPdf } from './pdf.mjs';
 import { Problem, safeName, sha256, sniffPreview, today } from './util.mjs';
 
-const mimes = { '.mjs': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2', '.bcmap': 'application/octet-stream', '.pfb': 'application/octet-stream', '.ttf': 'font/ttf', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
-const policy = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; worker-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const mimes = { '.mjs': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2', '.bcmap': 'application/octet-stream', '.pfb': 'application/octet-stream', '.ttf': 'font/ttf', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm', '.webmanifest': 'application/manifest+json' };
+const policy = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; worker-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 export async function createWeb({ store, port, publicFolder, tls = null, demo = false, version = '', backup, renderPdf = null, onProblem = console.error }) {
   const cookie = 'approval_' + port;
@@ -28,7 +31,17 @@ export async function createWeb({ store, port, publicFolder, tls = null, demo = 
     for (const name of ['pdf.min.mjs', 'pdf.worker.min.mjs']) assets.set('/pdfjs/' + name, [join(viewer, 'legacy', 'build', name), mimes['.mjs']]);
     for (const name of ['cmaps', 'standard_fonts', 'wasm']) await share(join(viewer, name), '/pdfjs/' + name + '/', (file) => !/\.wasm$|quickjs/.test(file));
   } catch { /* 명령줄 실행에서 npm ci를 하지 않은 경우. PDF 양식만 쓸 수 없다. */ }
+  // 첨부파일 뷰어의 부품(한글·워드·엑셀 표시 형식). 주소에 버전이 있어 브라우저가 오래 갖고 있어도 된다.
+  const part = (name, path, inside) => { try { assets.set(path, [join(fileURLToPath(import.meta.resolve(name)), '..', ...inside), mimes[extname(path)], true]); } catch { /* npm ci를 하지 않은 실행 */ } };
+  part('@rhwp/core', libs.rhwp + 'rhwp.js', ['rhwp.js']);
+  part('@rhwp/core', libs.rhwp + 'rhwp_bg.wasm', ['rhwp_bg.wasm']);
+  part('docx-preview', libs.docx, ['docx-preview.min.js']);
+  part('jszip', libs.zip, ['..', 'dist', 'jszip.min.js']);
+  part('numfmt', libs.numfmt, ['index.js']);
   assets.set('/', assets.get('/index.html'));
+  // 한글 엔진은 30MB라서 다른 PC에는 줄여서 보낸다. 한 번 줄인 것은 갖고 있다가 다시 쓴다.
+  const packed = new Map();
+  const pack = (file) => { if (!packed.has(file)) packed.set(file, readFile(file).then(promisify(gzip)).catch((error) => { packed.delete(file); throw error; })); return packed.get(file); };
 
   let hosts = { until: 0 };
   // 주소창에 이 PC의 이름이나 주소를 적은 요청만 받는다(다른 사이트가 주소를 속여 접근하는 것을 막는다).
@@ -306,9 +319,10 @@ export async function createWeb({ store, port, publicFolder, tls = null, demo = 
       const url = new URL(req.url, 'http://' + req.headers.host);
       if (url.pathname.startsWith('/api/')) return await route(req, res, url);
       if (req.method !== 'GET' || !assets.has(url.pathname)) throw new Problem('주소를 찾을 수 없습니다.', 404);
-      const [file, mime] = assets.get(url.pathname);
-      const contents = await readFile(file);
-      res.writeHead(200, { 'Content-Type': mime });
+      const [file, mime, lasting] = assets.get(url.pathname);
+      const small = lasting && !isLoopback(req.socket.remoteAddress) && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+      const contents = small ? await pack(file) : await readFile(file);
+      res.writeHead(200, { 'Content-Type': mime, 'Content-Length': contents.length, ...(small ? { 'Content-Encoding': 'gzip' } : {}), ...(lasting ? { 'Cache-Control': 'private, max-age=31536000, immutable' } : {}) });
       res.end(contents);
     } catch (error) {
       if (!(error instanceof Problem) && !res.destroyed) onProblem(error);

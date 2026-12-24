@@ -100,3 +100,12 @@
 .paper-appendix .paper-body { min-height: 0; }
 .pdf-box.pdf-table { padding: 0; overflow: visible; }
 .pdf-box.pdf-table > span, .sign-svg { display: block; width: 100%; height: 100%; }
+/* 본문 칸. 줄 간격과 여백은 paper.js의 richHeight와 짝이 맞아야 한다. */
+.pdf-box.pdf-rich { display: block; white-space: normal; word-break: break-all; line-height: 1.5; padding: calc(var(--pt, 1pt) * 2) calc(var(--pt, 1pt) * 3); }
+.pdf-box.pdf-rich p, .pdf-box.pdf-rich h3, .pdf-box.pdf-rich ul, .pdf-box.pdf-rich ol { margin: 0; }
+.pdf-box.pdf-rich h3 { font-size: 1.15em; line-height: 1.5; font-weight: 700; }
+.pdf-box.pdf-rich ul, .pdf-box.pdf-rich ol { padding-left: 1.6em; }
+.pdf-box.pdf-rich table { table-layout: fixed; width: 100%; border-collapse: collapse; margin: .35em 0; font-size: 1em; }
+.pdf-box.pdf-rich th, .pdf-box.pdf-rich td { padding: .15em .35em; line-height: 1.4; border: calc(var(--pt, 1pt) * .6) solid #555; vertical-align: middle; }
+.pdf-box.pdf-rich .rich-table { overflow: visible; }
+.pdf-box.pdf-rich > span { display: block; }

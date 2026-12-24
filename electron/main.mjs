@@ -120,11 +120,13 @@ function showInfo() {
 }
 
 /* ---------- 보관 PC / 접속 PC ---------- */
-const portFree = (port) => new Promise((done) => {
+// 윈도우는 127.0.0.1에서 이미 쓰는 번호도 0.0.0.0으로는 열어 주므로, 두 주소를 모두 확인한다.
+const canListen = (port, address) => new Promise((done) => {
   const probe = createServer();
   probe.once('error', () => done(false));
-  probe.listen(port, '0.0.0.0', () => probe.close(() => done(true)));
+  probe.listen(port, address, () => probe.close(() => done(true)));
 });
+const portFree = async (port) => await canListen(port, '127.0.0.1') && await canListen(port, '0.0.0.0');
 
 async function pickPort(from) {
   for (let port = from; port < from + 20; port += 1) if (await portFree(port)) return port;

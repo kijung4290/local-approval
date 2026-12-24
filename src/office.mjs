@@ -1,4 +1,4 @@
-import { categories, customTypes, dateFormats, fixedForms, forms as builtin, markTypes, retentions, sendMethods, stepKinds } from '../public/catalog.js';
+import { categories, customTypes, dateFormats, factTypes, fixedForms, forms as builtin, markTypes, retentions, sendMethods, stepKinds } from '../public/catalog.js';
 import { Problem, date, integer, now, parse, pick, text, today, yearNow } from './util.mjs';
 
 const defaults = {
@@ -62,11 +62,16 @@ export function office(ctx) {
     return list.map((mark) => {
       const type = pick(mark?.type, Object.keys(markTypes), '자동 칸 종류');
       const clean = { type, ...cleanBox(mark.box, pages, markTypes[type]) };
+      if (type === 'facts') {
+        const rows = Array.isArray(mark.rows) ? Object.keys(factTypes).filter((key) => mark.rows.includes(key)) : [];
+        if (!rows.length) throw new Problem('문서 정보표에 넣을 항목을 하나 이상 골라 주세요.');
+        return { ...clean, rows };
+      }
       if (type === 'copy') {
         if (!Object.hasOwn(keys, mark.field)) throw new Problem('다시 쓸 칸을 선택해 주세요.');
         return { ...clean, field: keys[mark.field] };
       }
-      if (!['sign', 'signName', 'signDate'].includes(type)) return clean;
+      if (!['sign', 'signName', 'signDate'].includes(type)) return mark.named === true && Object.hasOwn(factTypes, type) ? { ...clean, named: true } : clean;
       // 몇 번째 결재자인지, 또는 어떤 직위인지로 서명할 사람을 찾는다.
       return mark.job ? { ...clean, job: text(mark.job, '직위', 40) } : { ...clean, order: integer(mark.order ?? 1, '결재 순서', 1, 15) };
     });
@@ -99,7 +104,7 @@ export function office(ctx) {
       return { id: 'f' + (index + 1), label, type, required: Boolean(item.required) && !['items', 'check'].includes(type), ...(options ? { options } : {}), ...(file ? { box: cleanBox(item.box, pages, label) } : {}) };
     });
     const fields = [...linked, ...own];
-    const layout = file ? { marks: cleanMarks(input.marks || [], pages, keys), stamp: input.stamp !== false } : null;
+    const layout = file ? { marks: cleanMarks(input.marks || [], pages, keys), stamp: input.stamp !== false, ...(input.room ? { room: integer(input.room, '자리를 만들 쪽', 1, pages) } : {}) } : null;
     return atomic(() => {
       let oldBase = '';
       if (input.id) {

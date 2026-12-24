@@ -1,11 +1,10 @@
 import { retentionLabel, sendMethods, stepKinds } from '../catalog.js';
-import { actionForm, api, ask, clock, day, empty, err, esc, field, fileSize, formName, heading, href, modal, notify, panel, personOptions, qs, refresh, select, state, status, user, when } from '../core.js';
+import { actionForm, api, ask, bigStage, clock, day, empty, err, esc, field, fileBytes, fileSize, formName, heading, href, modal, notify, panel, personOptions, qs, refresh, select, state, status, user, when } from '../core.js';
+import { filePanel } from '../file-view.js';
 import { appendixHtml, paperHtml, pdfBoxes } from '../paper.js';
 import { drawBoxes, openPdf, pdfError } from '../pdf-view.js';
 import { peoplePicker } from './compose.js';
 import { passwordField } from './lists.js';
-
-const previewable = /\.(pdf|png|jpe?g|webp|gif)$/i;
 
 function lineView(doc) {
   if (!doc.steps.length) return empty('결재자를 지정하지 않았습니다.');
@@ -23,12 +22,8 @@ function lineView(doc) {
 const readerView = (doc) => doc.readers.length ? '<ul class="reader-list">' + doc.readers.map((person) => `<li>${esc(person.name)} <small>${esc(person.department)}${person.kind === 'circulate' ? ' · 공람' : ''} · ${person.read_at ? '확인 ' + clock(person.read_at) : '확인 전'}</small></li>`).join('') + '</ul>'
   : '<p class="panel-note muted">참조·공람 대상이 없습니다.</p>';
 
-function filesView(doc, base) {
-  if (!doc.attachments.length) return '';
-  const query = doc.via ? { via: doc.via } : {};
-  return panel('첨부파일', '<div class="paper-files">' + doc.attachments.map((file) => `<div class="file-row"><span>${esc(file.filename)} <small>${fileSize(file.bytes)}</small></span><span class="file-actions">
-    ${when(previewable.test(file.filename), `<button type="button" class="text-button" data-preview="${esc(base + '/files/' + file.id + '?' + qs({ ...query, preview: 1 }))}" data-name="${esc(file.filename)}">미리보기</button>`)}<a class="text-button" href="${esc(base + '/files/' + file.id + (doc.via ? '?' + qs(query) : ''))}" download>내려받기</a></span></div>`).join('') + '</div>');
-}
+// 결재하는 사람이 내려받지 않고 바로 읽도록, 첨부파일은 문서 바로 아래에 펼쳐 둔다.
+const filesView = (doc) => when(doc.attachments.length, panel('첨부파일', '<div id="files"></div>', '<span class="muted">' + doc.attachments.length + '개</span>'));
 
 function decisionDialog(doc, action) {
   const { turn } = doc;
@@ -74,7 +69,7 @@ export async function details(content, route) {
   content.innerHTML = `${heading(doc.title, [doc.formName, doc.number, snapshot ? doc.revision + '차 상신 원본' : '', doc.via ? '관련 문서로 연결되어 읽기 전용' : ''].filter(Boolean).join(' · '), controls)}
     ${when(doc.held, '<div class="notice held-note"><b>보류 중</b> ' + esc(doc.held) + '</div>')}
     <div class="detail-grid"><div class="stack">${doc.pdf ? '<section class="panel document-pdf" id="pdf-paper"></section>' + when(appendix, '<section class="panel document-paper">' + appendix + '</section>') : '<section class="panel document-paper">' + paperHtml(doc, office, image) + '</section>'}
-      ${filesView(doc, base)}
+      ${filesView(doc)}
       ${when(live && doc.canComment, panel('의견 나누기', `<ul class="timeline comments">${(doc.comments || []).map((row) => `<li><strong>${esc(row.name)}</strong><time>${clock(row.created)}</time><p>${esc(row.body)}</p></li>`).join('') || '<li class="muted">아직 의견이 없습니다.</li>'}</ul>
         <form class="comment-form" id="comment"><label><span class="sr-only">의견</span><textarea name="body" rows="2" maxlength="2000" required placeholder="문서를 볼 수 있는 사람에게 남길 의견"></textarea></label>${err}<button class="button" type="submit">남기기</button></form>`, '', 'no-print'))}
       ${when(live, panel('처리 이력', '<ul class="timeline">' + doc.events.map((event) => `<li><strong>${esc(event.action)}</strong><time>${clock(event.created)}</time><small>${esc(event.actor_name)}</small>${when(event.detail, '<p>' + esc(event.detail) + '</p>')}</li>`).join('') + '</ul>', '', 'no-print'))}
@@ -130,10 +125,10 @@ export async function details(content, route) {
       });
     } catch (error) { notify(error.message); }
   }));
-  content.querySelectorAll('[data-preview]').forEach((button) => button.addEventListener('click', () => {
-    const image = /\.(png|jpe?g|webp|gif)$/i.test(button.dataset.name);
-    modal(button.dataset.name, image ? `<div class="preview"><img src="${esc(button.dataset.preview)}" alt="${esc(button.dataset.name)}"></div>` : `<iframe class="preview" src="${esc(button.dataset.preview)}" title="${esc(button.dataset.name)}"></iframe>`, true);
-  }));
+  if (doc.attachments.length) {
+    const url = (file) => base + '/files/' + file.id + (doc.via ? '?' + qs({ via: doc.via }) : '');
+    filePanel(content.querySelector('#files'), doc.attachments.map((file) => ({ ...file, size: fileSize(file.bytes) })), { url, load: (file) => fileBytes(url(file)), enlarge: (file) => bigStage(file.filename) });
+  }
   content.querySelectorAll('[data-action]').forEach((button) => button.addEventListener('click', () => decisionDialog(doc, button.dataset.action)));
   const commentForm = content.querySelector('#comment');
   if (commentForm) actionForm(commentForm, async (data) => { await api('/documents/' + doc.id + '/comments', 'POST', data); refresh(); });

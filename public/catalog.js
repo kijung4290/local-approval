@@ -18,6 +18,8 @@ export const forms = {
   // 기안자가 올린 PDF 서류에 결재란을 붙여 결재받는다. 업무 구분은 기안할 때 고른다.
   pdfdoc: { category: 'general', name: 'PDF 서류 결재', retention: '5', paper: true, fields: [] },
   memo: { category: 'general', name: '일반기안', retention: '5', fields: [field('project', '관련 사업', 'text', false)] },
+  // 계획서·결과보고서처럼 따로 만든 파일을 붙여 결재받는 내부기안. 첨부파일이 있어야 상신할 수 있다.
+  internal: { category: 'general', name: '내부기안 (첨부 결재)', retention: '5', attach: true, fields: [field('docKind', '첨부 문서 종류', 'select', true, ['계획서', '결과보고서', '정산서', '제안서', '회의자료', '기타']), field('project', '관련 사업', 'text', false)] },
   outgoing: { category: 'general', name: '시행문(공문)', retention: '5', fields: [field('recipient', '수신'), field('via', '경유', 'text', false), field('sender', '발신명의', 'text', false), date],
     template: '1. 귀 기관의 무궁한 발전을 기원합니다.\n2. ' },
   incoming: { category: 'general', name: '접수문서', retention: '5', fields: [field('sender', '발신처'), field('reference', '원문 문서번호', 'text', false), date, field('handler', '처리 담당'), field('due', '처리 기한', 'date', false)] },
@@ -57,9 +59,12 @@ export const customTypes = { text: '한 줄 글', textarea: '여러 줄 글', da
 
 // PDF 양식에서 저절로 채워지는 칸과 서명 칸
 export const markTypes = {
+  facts: '문서 정보표', drafter: '기안자 (부서·직위·이름)', retention: '보존기간', disclosure: '공개 구분', body: '본문 내용',
   author: '기안자 이름', department: '기안자 부서', job: '기안자 직위', draftDate: '기안일', title: '제목', org: '기관명', number: '문서번호', doneDate: '결재 완료일',
   signTable: '결재란 전체', authorSign: '기안자 서명', sign: '결재자 서명', signName: '결재자 이름', signDate: '결재한 날', copy: '다른 칸 값 다시 쓰기'
 };
+// 문서 정보표에 넣을 수 있는 줄. 일반기안의 머리표와 같은 항목이다.
+export const factTypes = { number: '문서번호', draftDate: '기안일', drafter: '기안자', doneDate: '결재 완료일', retention: '보존기간', disclosure: '공개 구분', title: '제목' };
 export const dateFormats = { dot: '2026.12.24', kor: '2026년 12월 24일', year: '연도만', month: '월만', day: '일만' };
 // 처리 방식이 문서 모양과 묶여 있어 PDF로 바꿀 수 없는 양식
 export const fixedForms = ['outgoing', 'incoming', 'pdfdoc'];
