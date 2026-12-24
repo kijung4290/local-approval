@@ -21,8 +21,9 @@ export function fieldValue(field, fields) {
   const value = fields[field.id];
   if (value == null || value === '') return '';
   if (field.type === 'money') return money(value);
-  if (field.type === 'budget') return fields[field.id === 'budgetId' ? 'budgetName' : 'targetName'] || '';
+  if (field.type === 'budget') return fields[field.id.endsWith('targetId') ? 'targetName' : 'budgetName'] || '';
   if (field.type === 'date') return day(value);
+  if (field.type === 'check') return '✓';
   if (field.type === 'person') return fields.deputyName || '';
   if (field.type === 'leave') return fields.leaveName || '';
   if (field.type === 'number') return new Intl.NumberFormat('ko-KR').format(value);
@@ -120,7 +121,92 @@ function letterPaper(doc, office, image) {
 }
 
 export function paperHtml(doc, office, image) {
+  if (doc.pdf) return appendixHtml(doc, office, image);
   return doc.form === 'outgoing' ? letterPaper(doc, office, image) : internalPaper(doc, office, image);
+}
+
+/* ---------- PDF 양식 ---------- */
+export function formatDate(value, format = 'dot') {
+  if (!value) return '';
+  const [year, month, date] = (value.length > 10 ? local(value) : value).split('-').map(Number);
+  return { kor: `${year}년 ${month}월 ${date}일`, year: String(year), month: String(month), day: String(date) }[format] || day(value);
+}
+
+// 칸보다 긴 글은 글자를 조금 줄인다(최대 40%). 한글은 글자 크기만큼, 영문·숫자는 절반쯤 차지한다고 본다.
+function fitSize(text, size, width, lines) {
+  const longest = Math.max(1, ...String(text).split('\n').map((line) => [...line].reduce((sum, char) => sum + (char.charCodeAt(0) > 0x2e7f ? 1 : 0.56), 0)));
+  const room = width * lines;
+  return longest * size <= room ? size : Math.max(size * 0.6, room / longest);
+}
+
+const matches = (mark, step, order) => mark.job ? step.job === mark.job : step.kind === 'approve' && order === mark.order;
+// 서명 칸에 들어갈 결재자. 순서로 정한 칸은 '결재'만 세고, 직위로 정한 칸은 협조자도 찾는다.
+function signerOf(doc, mark) {
+  let order = 0;
+  return doc.steps.find((step) => { if (step.kind === 'approve') order += 1; return matches(mark, step, order); });
+}
+
+// 화면과 인쇄가 같은 모양을 쓰도록 칸의 꾸밈을 한 이름으로 정한다.
+export const boxClass = (box) => ['pdf-box', 'align-' + box.align, box.multiline ? 'multi' : '', box.sign ? 'pdf-sign' : '', box.bold ? 'strong' : '', box.footer ? 'pdf-footer' : ''].filter(Boolean).join(' ');
+
+/** PDF 위에 얹을 글자와 서명의 목록. 화면은 이것을 뷰어 위에 놓고, 보관 PC는 같은 자리에 인쇄한다. */
+export function pdfBoxes(doc, office, image) {
+  const { sizes, marks, stamp: footer } = doc.pdf;
+  const boxes = [];
+  const put = (box, text, extra = {}) => {
+    if (text === '' || text == null) return;
+    const width = sizes[box.page - 1].w * box.w - 4;
+    boxes.push({ ...box, size: fitSize(text, box.size, width, extra.lines || 1), html: esc(text).replaceAll('\n', '<br>'), ...extra });
+  };
+  const fieldText = (field, box) => field.type === 'date' ? formatDate(doc.fields[field.id], box.format) : fieldValue(field, doc.fields);
+  for (const field of doc.formFields) {
+    if (!field.box || fieldValue(field, doc.fields) === '') continue;
+    if (field.type === 'textarea') put(field.box, fieldText(field, field.box), { multiline: true, lines: 4 });
+    else if (field.type === 'check') put({ ...field.box, align: 'center', size: Math.max(field.box.size, 11) }, '✓', { bold: true });
+    else put(field.box, fieldText(field, field.box));
+  }
+  const picture = (mark, name, sign, tags, faded) => boxes.push({ ...mark, align: 'center', sign: true, html: faded ? '<span class="sign-empty">' + esc(name) + '</span>' : (tags.length ? '<small>' + tags.join('·') + '</small>' : '') + markImage(name, sign, image) });
+  const submitted = Boolean(doc.submitted);
+  for (const mark of marks) {
+    if (mark.type === 'copy') {
+      const field = doc.formFields.find((item) => item.id === mark.field);
+      if (field) put(mark, fieldText(field, mark));
+    } else if (mark.type === 'authorSign') { if (submitted) picture(mark, doc.author, doc.author_sign, []); }
+    else if (['sign', 'signName', 'signDate'].includes(mark.type)) {
+      const step = signerOf(doc, mark);
+      if (!step || step.decision === 'skip') continue;
+      const signed = step.decision === 'approve';
+      if (mark.type === 'sign') { if (submitted) picture(mark, signed ? step.actor_name || step.name : step.name, step.sign_id, labels(step), !signed); }
+      else if (mark.type === 'signName') put(mark, step.actor_name || step.name);
+      else if (signed) put(mark, formatDate(step.acted, mark.format));
+    } else {
+      put(mark, { author: doc.author, department: doc.department, job: doc.author_position, title: doc.title, org: office.org, number: doc.number,
+        draftDate: formatDate(doc.submitted || doc.created, mark.format), doneDate: formatDate(doc.approved, mark.format) }[mark.type]);
+    }
+  }
+  if (footer && doc.number) {
+    const page = sizes.length;
+    boxes.push({ page, x: 0.05, y: 1 - 16 / sizes[page - 1].h, w: 0.9, h: 11 / sizes[page - 1].h, size: 6.5, align: 'center', footer: true,
+      html: esc(office.org) + ' · ' + esc(doc.number) + (doc.seal ? ' · 무결성 확인값 ' + esc(doc.seal.slice(0, 32)) : '') });
+  }
+  return boxes;
+}
+
+const markImage = (name, sign, image) => mark(name, sign, image);
+
+// PDF에 자리가 없는 내용(자리가 없는 결재자, 의견, 추가 설명 등)은 버리지 않고 뒤에 확인표로 붙인다.
+export function appendixHtml(doc, office, image) {
+  const placed = new Set(doc.pdf.marks.filter((item) => item.type === 'sign').map((item) => signerOf(doc, item)?.seq));
+  const signed = shown(doc).filter((step) => step.decision === 'approve');
+  const homeless = signed.filter((step) => !placed.has(step.seq));
+  const copied = new Set(doc.pdf.marks.filter((item) => item.type === 'copy').map((item) => item.field));
+  const extra = doc.formFields.filter((field) => !field.box && !copied.has(field.id) && fieldValue(field, doc.fields) !== '');
+  const body = (doc.body || '').trim();
+  if (!homeless.length && !extra.length && !body && !doc.steps.some((step) => step.comment)) return '';
+  return `<article class="paper paper-appendix"><header class="paper-top"><div class="paper-name"><small>${esc(doc.formName)}</small><h2>결재 확인</h2></div>${homeless.length ? signTable(doc, image) : ''}</header>
+    <table class="paper-facts"><tbody><tr><th>문서번호</th><td>${esc(doc.number || '결재 완료 시 부여')}</td><th>기안자</th><td>${esc([doc.department, doc.author_position, doc.author].filter(Boolean).join(' '))}</td></tr>
+    <tr class="paper-title"><th>제목</th><td colspan="3">${esc(doc.title)}</td></tr>${extra.map((field) => `<tr><th>${esc(field.label)}</th><td colspan="3">${esc(fieldValue(field, doc.fields)).replaceAll('\n', '<br>')}</td></tr>`).join('')}</tbody></table>
+    ${body ? '<div class="paper-body rich">' + bodyOf(doc, '') + '</div>' : ''}${opinions(doc)}${seal(doc)}</article>`;
 }
 
 export const stepLabel = (step) => stepKinds[step.kind];

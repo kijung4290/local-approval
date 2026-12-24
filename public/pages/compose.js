@@ -1,5 +1,7 @@
 import { accesses, categories, defaultAccess, disclosures, retentionLabel, retentions, stepKinds } from '../catalog.js';
-import { actionForm, api, ask, check, departments, err, esc, field, fileSize, forms, formName, heading, href, icon, kind, money, notify, option, panel, personOptions, qs, select, state, upload, user, when } from '../core.js';
+import { actionForm, api, ask, categoryClay, check, clay, departments, err, esc, field, fileSize, forms, formName, heading, href, kind, money, notify, option, panel, personOptions, qs, select, state, upload, user, when } from '../core.js';
+import { pdfBoxes } from '../paper.js';
+import { drawBoxes, openPdf, pdfError, place } from '../pdf-view.js';
 import { fromDom, fromHtml, fromPlain, toHtml } from '../rich.js';
 
 const move = (list, from, to) => list.splice(to, 0, ...list.splice(from, 1));
@@ -11,6 +13,7 @@ export function linePicker(target, people, starting = []) {
   const person = target.querySelector('[data-person]');
   const list = target.querySelector('ol');
   const paint = () => {
+    target.dispatchEvent(new Event('lines', { bubbles: true }));
     person.innerHTML = personOptions(people.filter((item) => !values.some((step) => step.id === item.id)));
     let stage = 0;
     list.innerHTML = values.map((step, index) => {
@@ -170,12 +173,13 @@ function itemsEditor(target, starting, onTotal) {
   return () => rows.filter((row) => String(row.name).trim() || number(row.price)).map((row) => ({ name: String(row.name), spec: String(row.spec || ''), qty: number(row.qty) || 1, price: number(row.price) }));
 }
 
-const budgetKind = (form, id) => form === 'income' ? 'income' : form === 'budgetChange' && id === 'budgetId' ? null : 'expense';
+const budgetKind = (form, id) => { const task = forms()[form].base || form; return task === 'income' ? 'income' : task === 'budgetChange' && id === 'budgetId' ? null : 'expense'; };
 function dataField(item, previous, form, sources) {
   const name = 'data_' + item.id;
   const value = previous[item.id] ?? '';
   const label = esc(item.label) + (item.required ? ' <span class="required" title="상신할 때 꼭 필요합니다">*</span>' : '');
   if (item.type === 'items') return `<div class="labelled wide"><span class="label">${label}</span><div data-items="${item.id}"></div></div>`;
+  if (item.type === 'check') return `<label class="check"><input type="checkbox" name="${name}" value="1" ${value ? 'checked' : ''}><span>${label}</span></label>`;
   if (item.type === 'textarea') return `<label class="wide"><span>${label}</span><textarea name="${name}" rows="4" maxlength="3000">${esc(value)}</textarea></label>`;
   const choices = {
     select: () => item.options.map((row) => [row, row]),
@@ -188,8 +192,47 @@ function dataField(item, previous, form, sources) {
   return field(name, label, value, { type: types[item.type], step: item.type === 'days' ? '0.5' : undefined, min: { days: 0.5, money: 1, number: 0 }[item.type], max: item.type === 'text' ? 400 : undefined });
 }
 
+// PDF 위에 입력 칸을 얹는다. 꼭 채울 칸은 노랗게 보이고, [다음 칸]을 누르면 비어 있는 칸으로 옮겨 간다.
+async function fillPdf(stage, form$, form, values, key, sources, line) {
+  const viewer = await openPdf(stage, '/api/forms/file/' + form.pdf.file, { note: '<span class="pdf-progress"></span><button type="button" class="button small accent" data-next>다음 칸</button>' });
+  const inputs = form.fields.filter((item) => item.box).map((item) => {
+    const holder = document.createElement('div');
+    holder.innerHTML = dataField(item, values, key, sources);
+    const input = holder.querySelector('input,select,textarea');
+    const node = document.createElement(item.type === 'check' ? 'label' : 'div');
+    node.className = 'pdf-input pdf-input-' + item.type + ' align-' + item.box.align;
+    input.setAttribute('aria-label', item.label + (item.required ? ' (꼭 적어야 함)' : ''));
+    input.title = item.label;
+    if (item.type === 'textarea') input.removeAttribute('rows');
+    node.append(input);
+    if (item.type === 'check') node.insertAdjacentHTML('beforeend', '<span aria-hidden="true">✓</span>');
+    viewer.layer(item.box.page).append(place(node, item.box));
+    return { item, input, node };
+  });
+  const empty = () => inputs.filter(({ item, input }) => item.required && !input.value);
+  const now = () => Object.fromEntries(form.fields.map((item) => { const input = form$.elements['data_' + item.id]; return [item.id, !input ? '' : input.type === 'checkbox' ? (input.checked ? 1 : '') : ['money', 'number', 'days'].includes(item.type) ? Number(input.value) || '' : input.value]; }));
+  const chosen = (id) => { const input = form$.elements['data_' + id]; return input?.selectedIndex > 0 ? input.selectedOptions[0].textContent.replace(/ \(.*$/, '') : ''; };
+  function paint() {
+    const left = empty();
+    inputs.forEach(({ item, node, input }) => node.classList.toggle('needed', item.required && !input.value));
+    stage.querySelector('.pdf-progress').textContent = left.length ? '꼭 채울 칸 ' + left.length + '곳' : 'PDF 칸을 모두 채웠습니다';
+    stage.querySelector('[data-next]').hidden = !left.length;
+    const me = user();
+    // 자동 칸과 서명 자리를 미리 보여 준다. 번호와 완료일은 결재가 끝나야 들어간다.
+    drawBoxes(viewer, pdfBoxes({
+      pdf: { ...form.pdf, stamp: false }, formFields: form.fields.map(({ box, ...item }) => item), fields: { ...now(), budgetName: chosen('budgetId'), targetName: chosen('targetId'), deputyName: chosen('deputyId'), leaveName: chosen('leaveId') },
+      title: form$.elements.title.value, author: me.name, department: me.department, author_position: me.position, created: state.session.today, submitted: state.session.today, author_sign: me.sign_id, status: 'draft',
+      steps: line().map((step, index) => ({ seq: index + 1, id: step.id, kind: step.kind, name: step.person?.name, job: step.person?.position }))
+    }, { org: state.session.org, info: {} }, (id) => '/api/images/' + id), 'auto');
+  }
+  stage.querySelector('[data-next]').addEventListener('click', () => { const [next] = empty(); next?.input.scrollIntoView({ block: 'center', behavior: 'smooth' }); next?.input.focus({ preventScroll: true }); });
+  form$.addEventListener('input', paint);
+  form$.addEventListener('lines', paint);
+  paint();
+}
+
 export const formCards = () => Object.entries(categories).map(([category, item]) => panel(item.name, '<div class="form-cards">' + Object.entries(forms()).filter(([, form]) => form.category === category && form.active !== false).map(([key, form]) =>
-  `<a href="#new/${key}"><span class="category-icon ${category}">${icon(item.icon)}</span><strong>${esc(form.name)}</strong></a>`).join('') + '</div>')).join('');
+  `<a href="#new/${key}">${clay(categoryClay[category])}<strong>${esc(form.name)}</strong>${when(form.pdf, '<span class="tag">PDF</span>')}</a>`).join('') + '</div>')).join('');
 
 export async function compose(content, route) {
   const editing = route.page === 'edit';
@@ -207,16 +250,18 @@ export async function compose(content, route) {
   const source = !editing && sourceId ? await api('/documents/' + sourceId) : null;
   const key = doc?.form || wanted;
   const form = forms()[key];
-  const [people, budgets, rules, lines, leaves] = await Promise.all([api('/people'), api('/budgets'), api('/rules'), api('/lines'), key === 'leaveCancel' ? api('/leave/mine') : []]);
+  const task = form.base || key;
+  const [people, budgets, rules, lines, leaves] = await Promise.all([api('/people'), api('/budgets'), api('/rules'), api('/lines'), task === 'leaveCancel' ? api('/leave/mine') : []]);
   const others = people.filter((person) => person.id !== user().id);
-  const rule = rules[key] || { steps: [], missing: [], instruction: '' };
+  // PDF 양식에 따로 정한 결재선이 없으면 연결한 업무의 결재선을 쓴다. 기본 본문은 PDF에 이미 있는 내용이라 가져오지 않는다.
+  const rule = rules[key] || (rules[task] && { ...rules[task], instruction: '' }) || { steps: [], missing: [], instruction: '' };
   const first = doc || (source ? { ...source, title: route.query.copy ? source.title : source.title.replace(/(품의|신청)(서)?$/, '').trim() + ' ' + form.name, steps: route.query.copy ? source.steps : rule.steps, readers: [], links: route.query.from ? [source] : [] } : null);
   // 칸 구성이 바뀐 양식이면 이름과 종류가 같은 칸끼리만 값을 옮긴다.
   const carried = source && route.query.copy && source.form !== key ? Object.fromEntries(form.fields.flatMap((item) => {
     const old = source.formFields.find((entry) => entry.label === item.label && entry.type === item.type);
     return old && source.fields[old.id] != null ? [[item.id, source.fields[old.id]]] : [];
   })) : first?.fields;
-  const values = { ...carried, ...(key === 'leaveCancel' && route.query.leave ? { leaveId: route.query.leave } : {}) };
+  const values = { ...carried, ...(task === 'leaveCancel' && route.query.leave ? { leaveId: route.query.leave } : {}) };
   if ((!first || (route.query.from && !values.date)) && form.fields.some((item) => item.id === 'date')) values.date = state.session.today;
   let docId = doc?.id;
   let updated = doc?.updated;
@@ -225,6 +270,7 @@ export async function compose(content, route) {
   const links = (first?.links || []).map((link) => ({ id: link.id, number: link.number, title: link.title }));
   const limit = state.session.fileLimit;
   const folders = state.catalog.folders.filter((item) => item.active || item.id === first?.folder_id);
+  const sources = { budgets, leaves, people: others };
   content.innerHTML = `${heading(editing ? '기안 수정' : '새 기안', form.name, '<a class="button" href="' + (doc ? href(doc.id) : '#new') + '">' + (doc ? '문서 보기' : '양식 고르기') + '</a>')}
     <form id="compose" novalidate>
       <div class="compose-grid">
@@ -232,8 +278,9 @@ export async function compose(content, route) {
           ${when(doc?.status === 'rejected', '<div class="notice rejected"><b>반려된 문서입니다.</b> ' + esc(doc?.steps.find((step) => step.decision === 'reject')?.comment) + '</div>')}
           ${panel('문서 내용', `<div class="panel-fields"><div class="form-meta">${kind(form.category)} <strong>${esc(form.name)}</strong>${check('urgent', '긴급 문서', first?.urgent)}</div>
             ${field('title', '제목', first?.title || '', { required: true, max: 150, placeholder: '문서 제목을 입력해 주세요' })}
-            <div class="field-grid">${form.fields.map((item) => dataField(item, values, key, { budgets, leaves, people: others })).join('')}</div>
-            <div class="labelled"><span class="label">본문</span><div id="editor"></div><small class="muted">한글·워드·엑셀의 표를 복사해 붙여 넣을 수 있습니다.</small></div></div>`)}
+            ${when(form.pdf && form.fields.some((item) => !item.box), '<p class="muted">아래는 PDF에 자리가 없는 칸입니다. 적은 내용은 결재 처리에 쓰이고, 확인표로 뒤에 붙습니다.</p>')}<div class="field-grid">${form.fields.filter((item) => !item.box).map((item) => dataField(item, values, key, sources)).join('')}</div>
+            ${form.pdf ? `<details class="more-body" ${first?.body ? 'open' : ''}><summary>추가 설명 쓰기 (PDF 뒤 확인표에 들어갑니다)</summary><div id="editor"></div></details>` : '<div class="labelled"><span class="label">본문</span><div id="editor"></div><small class="muted">한글·워드·엑셀의 표를 복사해 붙여 넣을 수 있습니다.</small></div>'}</div>`)}
+          ${when(form.pdf, '<section class="panel" id="pdf-stage"></section>')}
           ${panel('첨부파일', `<div class="panel-fields"><label class="drop">파일을 끌어다 놓거나 눌러서 고르세요<input name="files" type="file" multiple></label><small class="muted">파일당 ${limit.bytes / 1048576}MB, 문서당 ${limit.count}개까지</small><div id="files-list"></div></div>`)}
         </div>
         <div class="stack">
@@ -268,6 +315,7 @@ export async function compose(content, route) {
     if (sum != null) amountInput.value = sum || '';
   })]));
   form$.addEventListener('input', () => { state.dirty = true; });
+  if (form.pdf) await fillPdf(find('#pdf-stage'), form$, form, values, key, sources, () => steps.get().map((step) => ({ ...step, person: people.find((item) => item.id === step.id) }))).catch((error) => pdfError(find('#pdf-stage'), error));
 
   let saved = lines;
   const saveLine = find('#saved-line');

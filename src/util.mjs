@@ -69,6 +69,9 @@ export function passwordMatches(password, stored) {
   return Boolean(stored && matches);
 }
 
+// 윈도우에서 쓸 수 없는 글자와 끝의 점·공백을 없애고, 경로가 너무 길어지지 않게 자른다.
+export const safeName = (value, max = 60) => [...cleanFileName(value).replaceAll('_', ' ').replace(/\s+/g, ' ').trim()].slice(0, max).join('').replace(/[. ]+$/, '') || '문서';
+
 // 그림 파일은 확장자가 아니라 앞부분 바이트로 확인한다.
 export function sniffImage(bytes) {
   if (bytes.length > 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';

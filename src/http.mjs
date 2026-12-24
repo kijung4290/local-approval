@@ -3,21 +3,31 @@ import { createServer as createHttps } from 'node:https';
 import { hostname } from 'node:os';
 import { readFile, readdir } from 'node:fs/promises';
 import { extname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { application, isLoopback, isPrivate, localAddresses } from './network.mjs';
 import { fileLimit } from './documents.mjs';
-import { Problem, sniffPreview, today } from './util.mjs';
+import { pageSizes, pdfLimit } from './pdf.mjs';
+import { Problem, safeName, sha256, sniffPreview, today } from './util.mjs';
 
-const mimes = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
-const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const mimes = { '.mjs': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2', '.bcmap': 'application/octet-stream', '.pfb': 'application/octet-stream', '.ttf': 'font/ttf', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const policy = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; worker-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
-export async function createWeb({ store, port, publicFolder, tls = null, demo = false, version = '', backup, onProblem = console.error }) {
+export async function createWeb({ store, port, publicFolder, tls = null, demo = false, version = '', backup, renderPdf = null, onProblem = console.error }) {
   const cookie = 'approval_' + port;
   const assets = new Map();
-  for (const entry of await readdir(publicFolder, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile() || !mimes[extname(entry.name)]) continue;
-    const file = join(entry.parentPath, entry.name);
-    assets.set('/' + relative(publicFolder, file).replaceAll('\\', '/'), [file, mimes[extname(entry.name)]]);
-  }
+  const share = async (folder, prefix, wanted = () => true) => {
+    for (const entry of await readdir(folder, { recursive: true, withFileTypes: true })) {
+      const file = join(entry.parentPath, entry.name);
+      if (entry.isFile() && mimes[extname(entry.name)] && wanted(file)) assets.set(prefix + relative(folder, file).replaceAll('\\', '/'), [file, mimes[extname(entry.name)]]);
+    }
+  };
+  await share(publicFolder, '/');
+  // PDF 뷰어(pdf.js). 외부 주소에서 받지 않고 프로그램에 든 것을 쓴다.
+  try {
+    const viewer = join(fileURLToPath(import.meta.resolve('pdfjs-dist/package.json')), '..');
+    for (const name of ['pdf.min.mjs', 'pdf.worker.min.mjs']) assets.set('/pdfjs/' + name, [join(viewer, 'legacy', 'build', name), mimes['.mjs']]);
+    for (const name of ['cmaps', 'standard_fonts', 'wasm']) await share(join(viewer, name), '/pdfjs/' + name + '/', (file) => !/\.wasm$|quickjs/.test(file));
+  } catch { /* 명령줄 실행에서 npm ci를 하지 않은 경우. PDF 양식만 쓸 수 없다. */ }
   assets.set('/', assets.get('/index.html'));
 
   let hosts = { until: 0 };
@@ -118,8 +128,22 @@ export async function createWeb({ store, port, publicFolder, tls = null, demo = 
 
   const sessionInfo = (actor) => ({
     application, version, actor, org: store.org(), needsSetup: store.needsSetup(), demo, today: today(),
-    ...(actor ? { options: { approvalPassword: store.options().approvalPassword, numberAt: store.options().numberAt }, fileLimit } : {})
+    ...(actor ? { options: { approvalPassword: store.options().approvalPassword, numberAt: store.options().numberAt }, fileLimit, canPdf: Boolean(renderPdf) } : {})
   });
+
+  // 방금 만든 PDF는 잠깐 갖고 있다가, 이어지는 보기와 내려받기에 그대로 쓴다. 문서가 조금이라도 바뀌면 새로 만든다.
+  const madePdfs = new Map();
+  function pdfOf(data) {
+    const key = sha256(JSON.stringify([data.doc, data.org, data.info]));
+    if (!madePdfs.has(key)) {
+      if (madePdfs.size >= 12) madePdfs.delete(madePdfs.keys().next().value);
+      const made = renderPdf(data);
+      madePdfs.set(key, made);
+      made.catch(() => madePdfs.delete(key));
+      setTimeout(() => madePdfs.delete(key), 120000).unref();
+    }
+    return madePdfs.get(key);
+  }
 
   const id = '(\\d+)';
   const routes = [
@@ -183,12 +207,34 @@ export async function createWeb({ store, port, publicFolder, tls = null, demo = 
     ['POST', '/admin/delegations', async ({ actor, req }) => store.saveDelegation(actor, await input(req))],
     ['DELETE', '/admin/delegations/' + id, ({ actor, ids }) => store.removeDelegation(actor, ids[0])],
     ['POST', '/admin/forms', async ({ actor, req }) => store.saveForm(actor, await input(req))],
+    ['POST', '/admin/forms/builtin', async ({ actor, req }) => store.toggleBuiltin(actor, await input(req))],
+    ['POST', '/admin/forms/file', async ({ actor, req, query }) => {
+      store.rights(actor, ['admin']);
+      const bytes = await rawFile(req, pdfLimit.bytes);
+      return store.saveFormFile(actor, query.name || '양식.pdf', bytes, await pageSizes(bytes));
+    }],
     ['DELETE', '/admin/forms/' + id, ({ actor, ids }) => store.hideForm(actor, ids[0])],
     ['GET', '/admin/audit', ({ actor, query }) => store.audit(actor, query.page)],
     ['GET', '/admin/stats', ({ actor, query }) => store.stats(actor, query)],
     // 아래는 응답을 직접 쓰는 주소
     ['GET', '/stream', ({ req, res, actor }) => { stream(req, res, actor); }],
     ['GET', '/backup', async ({ res, actor }) => { store.rights(actor, ['admin']); await backup(res, attachmentName); store.event(actor, '백업 다운로드'); }],
+    ['GET', '/forms/file/' + id, ({ res, ids }) => {
+      const data = Buffer.from(store.formFile(ids[0]).data);
+      res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': data.length, 'Content-Disposition': 'inline', 'Cache-Control': 'private, max-age=86400' });
+      res.end(data);
+    }],
+    // 결재문서를 PDF 한 부로 만든다. 만드는 일은 보관 PC 앱이 맡는다.
+    ['GET', `/documents/${id}/pdf`, async ({ res, actor, ids, query }) => {
+      if (!renderPdf) throw new Problem('설치형 앱으로 실행한 보관 PC에서만 PDF를 만들 수 있습니다.', 501);
+      const data = store.forPdf(ids[0], actor, Number(query.via) || undefined);
+      const pdf = await pdfOf(data);
+      if (query.prepare === '1') { send(res, 200, { ok: true }); return; }
+      const name = safeName([data.doc.number, data.doc.title].filter(Boolean).join(' '), 80) + '.pdf';
+      res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
+      res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': pdf.length, 'Content-Disposition': query.save === '1' ? attachmentName(name) : 'inline' });
+      res.end(pdf);
+    }],
     ['GET', '/images/' + id, ({ res, actor, ids }) => {
       const image = store.getImage(actor, ids[0]);
       res.writeHead(200, { 'Content-Type': image.mime, 'Content-Length': image.data.length, 'Cache-Control': 'private, max-age=3600' });

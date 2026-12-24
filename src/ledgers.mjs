@@ -79,9 +79,9 @@ export function ledgers(ctx) {
       run('UPDATE absences SET canceled = ? WHERE document_id = ? AND canceled IS NULL', now(), fields.leaveId);
       // 같은 날 다른 휴가·출장이 남아 있으면 그 문서의 대행자를 다시 등록한다.
       const old = get('SELECT start, end FROM leaves WHERE document_id = ?', fields.leaveId);
-      all(`SELECT d.id, d.form, d.fields FROM documents d LEFT JOIN leaves l ON l.document_id = d.id WHERE d.author_id = ? AND d.status = 'approved' AND d.form IN ('leave', 'trip')
+      all(`SELECT d.id, d.base, d.fields FROM documents d LEFT JOIN leaves l ON l.document_id = d.id WHERE d.author_id = ? AND d.status = 'approved' AND d.base IN ('leave', 'trip')
         AND l.canceled_by IS NULL AND json_extract(d.fields, '$.start') <= ? AND json_extract(d.fields, '$.end') >= ? ORDER BY d.id`, doc.author_id, old.end, old.start)
-        .forEach((row) => cover(actor, { id: row.id, form: row.form, author_id: doc.author_id }, parse(row.fields, {})));
+        .forEach((row) => cover(actor, { id: row.id, base: row.base, author_id: doc.author_id }, parse(row.fields, {})));
     }
     // 휴가·출장 문서에 업무 대행자를 적으면, 승인과 함께 그 기간의 대결자로 등록한다.
     if (['leave', 'trip'].includes(kind)) cover(actor, doc, fields);
@@ -89,13 +89,13 @@ export function ledgers(ctx) {
 
   function cover(actor, doc, fields) {
     if (!fields.deputyId || !ctx.user(fields.deputyId)?.active || !ctx.user(doc.author_id).active) return;
-    ctx.coverAbsence(actor, doc.id, doc.author_id, fields, doc.form === 'leave' ? '휴가' : '출장');
+    ctx.coverAbsence(actor, doc.id, doc.author_id, fields, doc.base === 'leave' ? '휴가' : '출장');
   }
 
   // 결재 중인 지출 금액도 함께 보여 줘서 이중으로 쓰는 일을 막는다.
   function budgets() {
     const waiting = new Map(all(`SELECT json_extract(fields, '$.budgetId') AS id, SUM(json_extract(fields, '$.amount')) AS amount
-      FROM documents WHERE status = 'pending' AND form = 'expense' GROUP BY 1`).map((row) => [row.id, row.amount]));
+      FROM documents WHERE status = 'pending' AND base = 'expense' GROUP BY 1`).map((row) => [row.id, row.amount]));
     return all(budgetView + ' GROUP BY b.id ORDER BY b.year DESC, b.kind, b.code').map((row) => ({ ...row, pending: waiting.get(row.id) || 0 }));
   }
 
@@ -198,9 +198,9 @@ export function ledgers(ctx) {
     const [first, last] = [month + '-01', month + '-31'];
     const leaves = all(`SELECT u.name, u.department, l.start, l.end, l.units FROM leaves l JOIN users u ON u.id = l.user_id WHERE l.canceled_by IS NULL AND l.start <= ? AND l.end >= ?`, last, first)
       .map(({ units, ...row }) => ({ ...row, kind: units === 1 ? '반차' : '휴가' }));
-    const trips = all(`SELECT COALESCE(d.author_name, u.name) AS name, u.department, json_extract(d.fields, '$.start') AS start, json_extract(d.fields, '$.end') AS end, d.form
-      FROM documents d JOIN users u ON u.id = d.author_id WHERE d.status = 'approved' AND d.form IN ('trip', 'training')
-      AND json_extract(d.fields, '$.start') <= ? AND json_extract(d.fields, '$.end') >= ?`, last, first).map(({ form, ...row }) => ({ ...row, kind: form === 'trip' ? '출장' : '교육' }));
+    const trips = all(`SELECT COALESCE(d.author_name, u.name) AS name, u.department, json_extract(d.fields, '$.start') AS start, json_extract(d.fields, '$.end') AS end, d.base
+      FROM documents d JOIN users u ON u.id = d.author_id WHERE d.status = 'approved' AND d.base IN ('trip', 'training')
+      AND json_extract(d.fields, '$.start') <= ? AND json_extract(d.fields, '$.end') >= ?`, last, first).map(({ base, ...row }) => ({ ...row, kind: base === 'trip' ? '출장' : '교육' }));
     return { month, items: [...leaves, ...trips].sort((a, b) => a.start.localeCompare(b.start) || a.name.localeCompare(b.name)) };
   }
 

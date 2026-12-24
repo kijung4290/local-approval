@@ -1,5 +1,5 @@
 import { roles } from './catalog.js';
-import { actionForm, api, buttons, clock, day, dialog, empty, err, esc, events, field, heading, href, icon, isRole, modal, notify, pathList, root, shell as desktop, state, user, when } from './core.js';
+import { actionForm, api, buttons, clay, clock, day, dialog, empty, err, esc, events, field, heading, href, icon, isRole, modal, notify, pathList, root, shell as desktop, state, user, when } from './core.js';
 import { compose } from './pages/compose.js';
 import { details } from './pages/document.js';
 import { financePage, calendarPage, hrPage, registerPage } from './pages/ledgers.js';
@@ -7,12 +7,12 @@ import { boxes, home, list } from './pages/lists.js';
 import { adminPage } from './pages/admin.js';
 import { myPage } from './pages/my.js';
 
-const mark = '<span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>';
+const mark = '<img src="/icon.svg" alt="">';
 const brand = () => `${mark}<div><strong>전자결재</strong><small>${esc(state.session.org)}</small></div>`;
 
 function authLayout(form) {
   root.innerHTML = `<main class="auth-layout">
-    <aside class="auth-aside"><div class="brand">${brand()}</div><div class="auth-caption"><p>기관 업무 포털</p><h1>회계·인사·문서<br>전자결재</h1><div class="folio" aria-hidden="true"><i></i><i></i><i></i></div></div><div class="local-line"><span></span> 우리 기관 보관 PC에 저장</div></aside>
+    <aside class="auth-aside"><div class="brand">${brand()}</div><div class="auth-caption"><p>기관 업무 포털</p><h1>기안부터<br>결재까지 한곳에서</h1><div class="auth-icons">${['document', 'approve', 'calendar', 'budget'].map((name) => '<span>' + clay(name) + '</span>').join('')}</div></div><div class="local-line"><span></span> 우리 기관 보관 PC에 저장</div></aside>
     <div class="auth-main"><form class="auth-form">${form}</form></div></main>`;
   return root.querySelector('form');
 }

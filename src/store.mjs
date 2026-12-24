@@ -102,24 +102,28 @@ export function makeStore(path) {
       return { ok: true };
     },
     // 오래된 알림은 정리한다. 문서 처리 이력은 events 표에 따로 남아 있다.
-    tidy: () => run("DELETE FROM notices WHERE created < ?", new Date(Date.now() - 120 * 86400000).toISOString()),
+    tidy() {
+      run('DELETE FROM notices WHERE created < ?', new Date(Date.now() - 120 * 86400000).toISOString());
+      // 양식으로 저장하지 않고 올려 보기만 한 PDF
+      run('DELETE FROM form_files WHERE created < ? AND id NOT IN (SELECT file_id FROM custom_forms WHERE file_id IS NOT NULL)', new Date(Date.now() - 86400000).toISOString());
+    },
     archiveQueue() {
       const { archive, archiveHr } = ctx.options();
       return archive ? all(`SELECT id FROM documents WHERE status = 'approved' AND archived = ''${archiveHr ? '' : " AND category <> 'hr'"} ORDER BY id LIMIT 200`).map((row) => row.id) : [];
     },
     markArchived: (id, path) => run('UPDATE documents SET archived = ? WHERE id = ?', path, id),
-    // PC 보관본을 만들 때만 쓰는 내부 읽기. 웹 요청에서는 부르지 않는다.
-    forArchive(id) {
-      const { author_id: author } = get('SELECT author_id FROM documents WHERE id = ?', id);
-      const doc = ctx.getDocument(ctx.user(author), id);
+    // PDF를 만들 때 필요한 것을 한데 모은다. actor가 없으면 보관 PC의 자동 보관용이고, 있으면 그 사람이 볼 수 있는 문서만 준다.
+    forPdf(id, actor, via) {
+      const viewer = actor || ctx.user(get('SELECT author_id FROM documents WHERE id = ?', id).author_id);
+      const doc = ctx.getDocument(viewer, id, via);
       const image = (key) => key ? get('SELECT mime, data FROM images WHERE id = ?', key) : null;
       return {
-        doc, org: ctx.org(), info: ctx.orgInfo(),
+        doc, org: ctx.org(), info: ctx.orgInfo(), paper: doc.pdf ? ctx.formFile(doc.pdf.file).data : null,
         images: Object.fromEntries([doc.author_sign, doc.dispatch?.seal_id, ...doc.steps.map((step) => step.sign_id)].filter(Boolean).map((key) => {
           const row = image(key);
           return [key, 'data:' + row.mime + ';base64,' + Buffer.from(row.data).toString('base64')];
         })),
-        files: all('SELECT filename, data FROM attachments WHERE document_id = ? AND id NOT IN (SELECT attachment_id FROM removed_files) ORDER BY id', id)
+        files: actor ? [] : all('SELECT filename, data FROM attachments WHERE document_id = ? AND id NOT IN (SELECT attachment_id FROM removed_files) ORDER BY id', id)
       };
     }
   });

@@ -80,12 +80,14 @@ export function documents(ctx) {
       else if (type === 'number') result[id] = integer(value, label, 0);
       else if (type === 'days') result[id] = halfUnits(value, label, 0.5) / 2;
       else if (type === 'select') result[id] = pick(value, options, label);
+      else if (type === 'check') result[id] = 1;
       else if (type === 'items') result[id] = checkItems(value, label);
       else if (type === 'textarea') result[id] = text(value, label, 3000, complete && required);
       else if (type === 'budget') {
         const chosen = get('SELECT id, code, name, kind, year FROM budgets WHERE id = ?', integer(value, label));
         if (!chosen) throw new Problem('예산 항목을 찾을 수 없습니다.');
-        const expected = form === 'income' ? 'income' : form === 'budgetChange' ? null : 'expense';
+        const task = ctx.baseOf(form);
+        const expected = task === 'income' ? 'income' : task === 'budgetChange' ? null : 'expense';
         if (expected && expected !== chosen.kind) throw new Problem('문서 양식에 맞는 예산 구분을 선택해 주세요.');
         const nameKey = id === 'budgetId' ? 'budgetName' : 'targetName';
         result[id] = chosen.id;
@@ -112,12 +114,12 @@ export function documents(ctx) {
 
   function verifyComplete(doc, fields) {
     if (fields.start && fields.end && fields.start > fields.end) throw new Problem('종료일은 시작일과 같거나 이후여야 합니다.');
-    if (doc.form === 'leave') {
+    if (doc.base === 'leave') {
       if (fields.start.slice(0, 4) !== fields.end.slice(0, 4)) throw new Problem('연도가 바뀌는 휴가는 연도별로 신청해 주세요.');
       const span = (Date.parse(fields.end) - Date.parse(fields.start)) / 86400000 + 1;
       if (fields.days > span) throw new Problem('사용 일수가 신청 기간보다 깁니다.');
     }
-    if (doc.form === 'overtime' && fields.from === fields.to) throw new Problem('시작 시각과 종료 시각을 다르게 입력해 주세요.');
+    if (doc.base === 'overtime' && fields.from === fields.to) throw new Problem('시작 시각과 종료 시각을 다르게 입력해 주세요.');
     if (fields.budgetId && fields.date && get('SELECT year FROM budgets WHERE id = ?', fields.budgetId).year !== Number(fields.date.slice(0, 4))) {
       throw new Problem('일자의 연도와 예산연도를 맞춰 주세요.');
     }
@@ -170,9 +172,9 @@ export function documents(ctx) {
         run(`UPDATE documents SET title = ?, body = ?, rich = ?, fields = ?, retention = ?, access = ?, disclosure = ?, folder_id = ?, urgent = ?, updated = ? WHERE id = ?`,
           title, body, rich, JSON.stringify(fields), retention, access, disclosure, folder, urgent, stamp, id);
       } else {
-        id = Number(run(`INSERT INTO documents(author_id, form, category, title, body, rich, fields, retention, access, disclosure, folder_id, urgent, status, created, updated)
-          VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)`,
-        actor.id, key, form.category, title, body, rich, JSON.stringify(fields), retention, access, disclosure, folder, urgent, stamp, stamp).lastInsertRowid);
+        id = Number(run(`INSERT INTO documents(author_id, form, base, category, title, body, rich, fields, retention, access, disclosure, folder_id, urgent, status, created, updated)
+          VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)`,
+        actor.id, key, ctx.baseOf(key), form.category, title, body, rich, JSON.stringify(fields), retention, access, disclosure, folder, urgent, stamp, stamp).lastInsertRowid);
       }
       if (JSON.stringify(lineOf(id)) !== JSON.stringify(steps.map(({ id: person, kind }) => ({ id: person, kind })))) {
         run('DELETE FROM steps WHERE document_id = ?', id);
@@ -235,7 +237,7 @@ export function documents(ctx) {
     const involved = own || steps.some((step) => step.id === actor.id || step.actor_id === actor.id);
     return {
       ...doc, rich: parse(doc.rich, null), fields, steps, attachments: filesOf(id),
-      formName: formOf(doc.form)?.name || doc.form, formFields: formOf(doc.form)?.fields || [],
+      formName: formOf(doc.form)?.name || doc.form, formFields: formOf(doc.form)?.fields || [], pdf: formOf(doc.form)?.pdf || null,
       readers: all('SELECT u.id, u.name, u.department, r.kind, r.read_at FROM readers r JOIN users u ON u.id = r.user_id WHERE r.document_id = ? ORDER BY r.kind DESC, u.name', id),
       dispatch: get('SELECT seal_id, sealed, sealed_by, sent, method, note, sent_by FROM dispatches WHERE document_id = ?', id) || null,
       links: all(`SELECT d.id, d.number, d.title, d.form FROM links l JOIN documents d ON d.id = l.linked_id WHERE l.document_id = ? ORDER BY d.id`, id)
@@ -381,7 +383,10 @@ export function documents(ctx) {
     const steps = all('SELECT seq, stage, user_id, kind, decision, comment, acted, delegated, actor_id FROM steps WHERE document_id = ? ORDER BY seq', id);
     const files = all('SELECT id, filename, data FROM attachments WHERE document_id = ? AND id NOT IN (SELECT attachment_id FROM removed_files) ORDER BY id', id)
       .map((file) => [file.id, file.filename, sha256(file.data)]);
-    return sha256(JSON.stringify([doc.number, doc.form, doc.author_id, doc.title, doc.body, doc.rich, doc.fields, doc.revision, doc.submitted, doc.approved, steps.map(Object.values), files]));
+    // PDF 양식은 바탕이 된 PDF가 바뀌지 않았는지도 함께 확인한다. 나머지 양식의 계산 방식은 예전 그대로다.
+    const { pdf } = formOf(doc.form) || {};
+    const paper = pdf ? [sha256(ctx.formFile(pdf.file).data), pdf.marks] : [];
+    return sha256(JSON.stringify([doc.number, doc.form, doc.author_id, doc.title, doc.body, doc.rich, doc.fields, doc.revision, doc.submitted, doc.approved, steps.map(Object.values), files, ...paper]));
   }
 
   function verify(actor, id) {
@@ -616,7 +621,7 @@ export function documents(ctx) {
       const form = formOf(snapshot.form);
       // 1.0 이전 판에서 상신한 원본은 결재선 이름이 달라 새 모양으로 바꿔 준다.
       const steps = snapshot.steps || (snapshot.approvers || []).map((step) => ({ ...step, seq: step.position, stage: step.position, kind: 'approve' }));
-      return { formName: form?.name || snapshot.form, formFields: form?.fields || [], category: form?.category, comments: [], links: [], ...snapshot, steps, created: row.created, revision, id };
+      return { formName: form?.name || snapshot.form, formFields: form?.fields || [], pdf: form?.pdf || null, category: form?.category, comments: [], links: [], ...snapshot, steps, created: row.created, revision, id };
     }
     const file = get('SELECT a.filename, a.data FROM revision_files f JOIN attachments a ON a.id = f.attachment_id WHERE f.document_id = ? AND f.revision = ? AND f.attachment_id = ?', id, revision, fileId);
     if (!file) throw new Problem('첨부파일을 찾을 수 없습니다.', 404);

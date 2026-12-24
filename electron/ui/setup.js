@@ -19,8 +19,8 @@ function on(selector, callback) {
 
 function start(info) {
   view.innerHTML = head('전자결재 시작하기', '이 PC를 어떻게 쓸지 골라 주세요. 나중에 바꿀 수 있습니다.') + `<div class="choices">
-    <button class="choice" data-go="new-host"><em>기관에 한 대</em><b>결재 자료를 보관하는 PC</b><span>직원 계정과 결재 문서를 이 PC에 저장합니다. 업무 시간에 계속 켜 두는 PC가 좋습니다. 혼자 쓸 때도 이것을 고르세요.</span></button>
-    <button class="choice" data-go="join"><em>직원 PC</em><b>보관 PC에 접속하는 PC</b><span>같은 인터넷망에 있는 보관 PC에 연결해 기안하고 결재합니다. 이 PC에는 문서가 저장되지 않습니다.</span></button></div>
+    <button class="choice" data-go="new-host"><img src="../../public/img/icon-folder.svg" alt=""><em>기관에 한 대</em><b>결재 자료를 보관하는 PC</b><span>직원 계정과 결재 문서를 이 PC에 저장합니다. 업무 시간에 계속 켜 두는 PC가 좋습니다. 혼자 쓸 때도 이것을 고르세요.</span></button>
+    <button class="choice" data-go="join"><img src="../../public/img/icon-people.svg" alt=""><em>직원 PC</em><b>보관 PC에 접속하는 PC</b><span>같은 인터넷망에 있는 보관 PC에 연결해 기안하고 결재합니다. 이 PC에는 문서가 저장되지 않습니다.</span></button></div>
     <p class="form-error" role="alert"></p><div class="more"><button class="text-button" id="demo">가상 자료로 먼저 둘러보기</button><span class="muted">버전 ${esc(info.version)}</span></div>`;
   on('[data-go]', (button) => { location.hash = button.dataset.go; });
   on('#demo', () => call('demo'));

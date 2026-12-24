@@ -9,8 +9,18 @@ export const state = { session: null, catalog: null, counts: {}, notices: { unre
 // 설치형 앱에서 열었을 때만 있는 연결(PDF 저장, 창 띄우기). 브라우저에서는 없다.
 export const shell = window.approvalShell || null;
 
-const glyphs = { home: '⌂', inbox: '⊡', send: '▱', edit: '✎', archive: '▤', file: '▧', wallet: '₩', people: '♙', gear: '⚙', plus: '+', check: '✓', ref: '◎', menu: '☰', paper: '▤', clock: '◷', book: '▥', calendar: '▦', user: '☺', done: '☑', bell: '\u{1F514}\uFE0E', team: '⚇' };
-export const icon = (key) => '<span class="icon" aria-hidden="true">' + (glyphs[key] || glyphs.file) + '</span>';
+// 메뉴와 단추에 쓰는 선 아이콘(24×24)
+const strokes = {
+  home: 'M4 11l8-7 8 7M6 9.5V20h12V9.5M10 20v-5h4v5', inbox: 'M4 13l2.5-8h11L20 13v6H4zM4 13h4.5l1.5 2.5h4l1.5-2.5H20', clock: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 8v4.5l3 1.8', done: 'M5 5h14v14H5zM8.5 12l2.5 2.5 4.5-5', check: 'M5 12.5l4.5 4.5L19 7.5',
+  send: 'M4 12l16-7-5 15-3.5-6zM11.5 14L20 5', edit: 'M5 19l1-4L16 5l3 3L9 18zM14 7l3 3', user: 'M12 4.5a3.7 3.7 0 100 7.4 3.7 3.7 0 000-7.4zM5 20c.4-3.8 3.2-5.6 7-5.6s6.6 1.800 7 5.6', people: 'M9 5a3.200 3.200 0 100 6.400A3.200 3.200 0 009 5zM3 19c.3-3.300 2.600-4.900 6-4.900s5.700 1.600 6 4.900M16 5.300a3 3 0 010 5.800M17.500 14.500c2 .5 3.200 2 3.500 4.500',
+  ref: 'M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12zM12 9.300a2.700 2.700 0 100 5.400 2.700 2.700 0 000-5.400z', team: 'M4 20V9l6-4v15M10 9l10 3v8M4 20h17M13.500 14.500h2.500M13.500 17h2.500M6.500 11.500h1M6.500 15h1', archive: 'M4 5h16v4H4zM5.500 9v10h13V9M10 13h4', file: 'M6.500 3.500h7.500l4 4V20.500h-11.500zM14 3.500V8h4M9.500 12.500h5M9.500 16h5',
+  book: 'M5 4.500h12.500V19.500H7A2 2 0 015 17.500zM5 17.500A2 2 0 017 15.500h10.500M9 8.500h5', wallet: 'M4 7h15v12H4zM4 7l11-3v3M15.500 13h.01', calendar: 'M4.500 6h15v14h-15zM4.500 10.500h15M8.500 3.500V8M15.500 3.500V8', gear: 'M12 9a3 3 0 100 6 3 3 0 000-6zM12 3.500v2.500M12 18v2.500M3.500 12H6M18 12h2.500M6 6l1.800 1.800M16.200 16.200L18 18M18 6l-1.800 1.800M7.800 16.200L6 18',
+  bell: 'M6.500 16.500V11a5.500 5.500 0 0111 0v5.500L19 18H5zM10 20.500h4', plus: 'M12 5v14M5 12h14', menu: 'M4.500 7h15M4.500 12h15M4.500 17h15'
+};
+export const icon = (key) => '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="' + (strokes[key] || strokes.file) + '"/></svg>';
+// 카드에 쓰는 박주임 점토 아이콘
+export const clay = (key) => '<img class="clay-icon" src="/img/icon-' + key + '.svg" alt="" width="40" height="40">';
+export const categoryClay = { general: 'document', finance: 'budget', hr: 'person' };
 export const user = () => state.session.actor;
 export const forms = () => state.catalog.forms;
 export const formName = (key) => forms()[key]?.name || key;
@@ -25,7 +35,7 @@ export const option = (value, label, current) => '<option value="' + esc(value) 
 export const status = (name) => '<span class="status status-' + name + '">' + esc(statuses[name]) + '</span>';
 export const kind = (name) => '<span class="kind kind-' + name + '">' + categories[name].name + '</span>';
 export const when = (condition, html) => condition ? html : '';
-export const empty = (message, action = '') => '<div class="empty">' + icon('paper') + '<p>' + esc(message) + '</p>' + action + '</div>';
+export const empty = (message, action = '') => '<div class="empty">' + clay('folder') + '<p>' + esc(message) + '</p>' + action + '</div>';
 export const newLink = (form = '', label = '새 기안') => '<a class="button primary" href="#new' + (form ? '/' + form : '') + '">' + icon('plus') + esc(label) + '</a>';
 export const fileSize = (bytes) => bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.ceil(bytes / 1024)) + 'KB';
 

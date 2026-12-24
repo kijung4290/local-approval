@@ -3,7 +3,7 @@
 .paper th, .paper td { border: 1px solid #8b979f; padding: .36rem .6rem; text-align: left; vertical-align: middle; background: none; color: inherit; font-size: inherit; white-space: normal; }
 .paper th { background: #f3f6f7; font-weight: 700; }
 .paper tr:last-child td, .paper tr:last-child th, .rich tr:last-child td, .rich tr:last-child th { border-bottom: 1px solid #8b979f; }
-.paper tbody tr:hover, .rich tbody tr:hover { background: none; }
+.paper tbody tr:hover td, .rich tbody tr:hover td { background: none; }
 .paper td:first-child, .paper th:first-child, .rich td:first-child, .rich th:first-child { padding-left: .6rem; }
 .paper .align-center { text-align: center; }
 .paper .align-right { text-align: right; }
@@ -64,7 +64,8 @@
 .letter-person { display: inline-block; margin-right: 1.7rem; }
 .letter-person small { font-weight: 700; }
 
-@media (max-width: 720px) {
+/* A4 인쇄 폭도 720px보다 좁으므로 화면에서만 적용한다. */
+@media screen and (max-width: 720px) {
   .paper { padding: 1.1rem .9rem; }
   .paper-top { flex-direction: column; align-items: stretch; }
   .paper .sign-table { display: block; overflow-x: auto; width: 100%; }
@@ -82,3 +83,18 @@
   .paper th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .rich-table { overflow: visible; }
 }
+
+/* PDF 양식 위에 얹는 글자와 서명. 크기는 PDF의 pt 단위이고, 화면에서는 확대 배율(--pt)을 곱한다. */
+.pdf-box { position: absolute; display: flex; align-items: center; overflow: hidden; padding: 0 2pt; color: #111; font-family: "Malgun Gothic", "맑은 고딕", sans-serif; line-height: 1.3; white-space: nowrap; }
+.pdf-box.align-center { justify-content: center; text-align: center; }
+.pdf-box.align-right { justify-content: flex-end; text-align: right; }
+.pdf-box.multi { align-items: flex-start; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; padding: 1.5pt 2pt; }
+.pdf-box.strong { font-weight: 700; }
+.pdf-box.pdf-footer { color: #6d7780; overflow: visible; }
+.pdf-box.pdf-sign { padding: 0; overflow: visible; }
+.pdf-box.pdf-sign > span { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+.pdf-box.pdf-sign .stamp, .pdf-box.pdf-sign .sign { width: auto; height: auto; max-width: 100%; max-height: 100%; }
+.pdf-box.pdf-sign .stamp { height: 100%; }
+.pdf-box.pdf-sign small { position: absolute; left: 0; top: 0; font-size: 5.5pt; font-weight: 700; color: #35505c; }
+.pdf-box .sign-empty { color: #9aa5ac; font-size: 8pt; }
+.paper-appendix .paper-body { min-height: 0; }

@@ -1,6 +1,7 @@
 import { categories, customTypes, retentionLabel, retentions, roles } from '../catalog.js';
 import { actionForm, api, ask, buttons, check, clock, csv, day, departments, err, esc, field, fileSize, formName, forms, heading, isRole, modal, money, notify, option, pager, panel, personOptions, qs, refresh, reload, select, state, table, tabs, upload, useFilters, user, when, year, yearFilters } from '../core.js';
 import { linePicker } from './compose.js';
+import { pdfFormPage } from './form-editor.js';
 import { parseRows } from './ledgers.js';
 
 // 지금 쓰는 양식의 규칙만 보여 준다. 고치기 전 양식의 규칙은 그 양식으로 쓴 문서를 위해 남아 있다.
@@ -79,9 +80,11 @@ const pages = {
 
   async forms(content) {
     const custom = Object.entries(forms()).filter(([, form]) => form.custom && form.active);
-    content.innerHTML += panel('직접 만든 양식', table(custom, ['이름', '업무 구분', '입력 칸', '보존기간', '관리'], ([key, form]) => ['<strong>' + esc(form.name) + '</strong>', categories[form.category].name, esc(form.fields.map((item) => item.label).join(', ')), retentionLabel(form.retention),
-      `<button type="button" class="button" data-form="${key}">수정</button> <button type="button" class="text-button" data-hide="${form.custom}">숨기기</button>`], '우리 기관에만 있는 신청서나 보고서를 양식으로 만들 수 있습니다.'), '<button type="button" class="button primary" id="form-add">양식 만들기</button>') +
-      panel('기본 양식', '<p class="panel-note muted">' + Object.values(forms()).filter((form) => !form.custom).map((form) => esc(form.name)).join(' · ') + '</p>') + '<div class="notice">양식을 고치면 새 양식으로 저장되고, 이미 작성한 문서는 예전 칸을 그대로 유지합니다.</div>';
+    const builtins = Object.entries(forms()).filter(([, form]) => !form.custom);
+    content.innerHTML += `<div class="make-cards"><a class="make-card" href="#admin/pdf-form"><img src="/img/icon-document.svg" alt=""><span><strong>PDF로 만들기</strong><small>쓰던 서식을 PDF로 올리고, 뷰어에서 적을 자리와 서명 자리를 정합니다.</small></span></a><button type="button" class="make-card" id="form-add"><img src="/img/icon-list.svg" alt=""><span><strong>칸으로 만들기</strong><small>입력 칸만 고르면 결재문서 모양은 자동으로 만들어집니다.</small></span></button></div>` +
+      panel('우리 기관 양식', table(custom, ['이름', '업무', '입력 칸', '보존기간', '관리'], ([key, form]) => ['<strong>' + esc(form.name) + '</strong>' + when(form.pdf, ' <span class="tag">PDF</span>'), categories[form.category].name + when(form.base, '<small class="table-sub">' + esc(forms()[form.base]?.name) + ' 업무로 처리</small>'), esc(form.fields.map((item) => item.label).join(', ')), retentionLabel(form.retention),
+      (form.pdf ? `<button type="button" class="button" data-view="${key}">보기</button> <a class="button" href="#admin/pdf-form?id=${key}">고치기</a>` : `<button type="button" class="button" data-form="${key}">고치기</button>`) + ` <button type="button" class="text-button" data-hide="${form.custom}">숨기기</button>`], '아직 만든 양식이 없습니다. 위에서 만들기 방법을 골라 보세요.')) +
+      panel('기본 양식', '<div class="toggle-list">' + builtins.map(([key, form]) => `<label class="check"><input type="checkbox" data-builtin="${key}" ${form.active === false ? '' : 'checked'}><span>${esc(form.name)}${when(form.active === false && form.next, '<small>' + esc(forms()[form.next]?.name) + ' 양식을 대신 사용</small>')}</span></label>`).join('') + '</div>', '<span class="muted">쓰지 않는 양식은 끄세요</span>') + '<div class="notice">양식을 고치면 새 양식으로 저장되고, 이미 작성한 문서는 예전 칸을 그대로 유지합니다.</div>';
     const edit = (key) => {
       const form = key ? forms()[key] : { name: '', category: 'general', retention: '5', fields: [{ label: '', type: 'text', required: true }] };
       let fields = form.fields.map((item) => ({ ...item, options: item.options?.join(', ') || '' }));
@@ -96,6 +99,13 @@ const pages = {
       paint();
       actionForm(active.querySelector('form'), async (data) => { await api('/admin/forms', 'POST', { name: data.name, category: data.category, retention: data.retention, id: form.custom, fields }); active.close(); state.catalog = null; notify('양식을 저장했습니다.'); refresh(); });
     };
+    content.querySelectorAll('[data-builtin]').forEach((box) => box.addEventListener('change', async () => { try { await api('/admin/forms/builtin', 'POST', { form: box.dataset.builtin, hidden: !box.checked }); state.catalog = null; refresh(); } catch (error) { box.checked = !box.checked; notify(error.message); } }));
+    click(content, '[data-view]', async (button) => {
+      const form = forms()[button.dataset.view];
+      const active = modal(form.name, '<div id="viewer"></div>', true);
+      const { openPdf } = await import('../pdf-view.js');
+      await openPdf(active.querySelector('#viewer'), '/api/forms/file/' + form.pdf.file);
+    });
     click(content, '#form-add', () => edit());
     click(content, '[data-form]', (button) => edit(button.dataset.form));
     click(content, '[data-hide]', (button) => ask('양식 숨기기', '숨기기', '<p>새 기안에서 이 양식이 보이지 않습니다. 이미 작성한 문서는 그대로 남습니다.</p>', async () => { await api('/admin/forms/' + button.dataset.hide, 'DELETE'); state.catalog = null; refresh(); }));
@@ -153,7 +163,8 @@ const pages = {
 export async function adminPage(content, route) {
   if (!isRole('admin')) throw new Error('관리자 권한이 필요합니다.');
   const menus = { users: '직원 계정', rules: '결재선·전결', forms: '양식', folders: '문서철', office: '기관·결재 설정', stats: '통계', audit: '운영 기록', backup: '백업' };
+  if (route.id === 'pdf-form') return pdfFormPage(content, route);
   const active = Object.hasOwn(menus, route.id) ? route.id : 'users';
   content.innerHTML = heading('관리자 설정', '직원 계정과 결재 규칙, 기관 정보를 관리하세요.') + tabs('admin', menus, active);
-  await pages[active](content, route);
+  return pages[active](content, route);
 }

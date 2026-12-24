@@ -51,6 +51,15 @@ export const disclosures = ['공개', '부분공개', '비공개'];
 export const accesses = { line: '결재선·참조자만', department: '같은 부서까지', all: '전 직원' };
 export const sendMethods = ['이메일', '팩스', '우편', '등기', '직접 전달', '전자문서', '기타'];
 // 직접 만드는 양식에서 고를 수 있는 입력 칸
-export const customTypes = { text: '한 줄 글', textarea: '여러 줄 글', date: '날짜', time: '시각', number: '숫자', money: '금액', days: '일수·시간 (0.5 단위)', select: '고르기', items: '내역표' };
+export const customTypes = { text: '한 줄 글', textarea: '여러 줄 글', date: '날짜', time: '시각', number: '숫자', money: '금액', days: '일수·시간 (0.5 단위)', select: '고르기', check: '체크', items: '내역표' };
+
+// PDF 양식에서 저절로 채워지는 칸과 서명 칸
+export const markTypes = {
+  author: '기안자 이름', department: '기안자 부서', job: '기안자 직위', draftDate: '기안일', title: '제목', org: '기관명', number: '문서번호', doneDate: '결재 완료일',
+  authorSign: '기안자 서명', sign: '결재자 서명', signName: '결재자 이름', signDate: '결재한 날', copy: '다른 칸 값 다시 쓰기'
+};
+export const dateFormats = { dot: '2026.12.24', kor: '2026년 12월 24일', year: '연도만', month: '월만', day: '일만' };
+// 처리 방식이 문서 모양과 묶여 있어 PDF로 바꿀 수 없는 양식
+export const fixedForms = ['outgoing', 'incoming'];
 // 사람 정보가 많은 인사 문서는 열람 범위를 넓힐 수 없다.
 export const defaultAccess = (category) => category === 'general' ? 'department' : 'line';

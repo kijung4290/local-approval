@@ -47,7 +47,7 @@ async function writeCopy(store, path) {
 }
 
 /** 결재 자료를 보관하는 PC에서 돌아가는 서버 한 벌. Electron 앱과 명령줄이 함께 쓴다. */
-export async function startHost({ folder, port, lan = false, demo = false, mustExist = false, version = '', extraBackup = () => '', onProblem = console.error }) {
+export async function startHost({ folder, port, lan = false, demo = false, mustExist = false, version = '', extraBackup = () => '', renderPdf = null, onProblem = console.error }) {
   const database = join(folder, databaseName);
   // 쓰던 보관 PC에서 자료 파일이 사라졌다면, 빈 기관으로 새로 시작하지 않고 멈춰서 알린다.
   if (mustExist && !existsSync(database)) throw new Error('결재 자료 파일을 찾을 수 없습니다. 폴더를 옮기거나 지웠는지 확인해 주세요.');
@@ -85,7 +85,7 @@ export async function startHost({ folder, port, lan = false, demo = false, mustE
         await rmdir(temporary);
       }
     };
-    web = await createWeb({ store, port, publicFolder, tls, demo, version, backup: download, onProblem });
+    web = await createWeb({ store, port, publicFolder, tls, demo, version, backup: download, renderPdf, onProblem });
     await new Promise((resolve, reject) => {
       web.server.once('error', reject);
       web.server.listen(port, lan ? '0.0.0.0' : '127.0.0.1', () => { web.server.off('error', reject); resolve(); });

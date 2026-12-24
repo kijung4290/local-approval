@@ -1,5 +1,5 @@
 import { categories, statuses } from '../catalog.js';
-import { api, ask, clock, day, documentTable, empty, esc, field, formData, formName, forms, heading, href, icon, isRole, money, newLink, notify, option, pager, panel, pathList, qs, refresh, state, user, when } from '../core.js';
+import { api, ask, categoryClay, clay, clock, day, documentTable, empty, esc, field, formData, formName, forms, heading, href, isRole, money, newLink, notify, option, pager, panel, pathList, qs, refresh, state, user, when } from '../core.js';
 
 // 이름, 아이콘, 설명, 숫자 표시에 쓸 항목
 export const boxes = {
@@ -19,8 +19,8 @@ export const boxes = {
 export async function home(content) {
   const data = await api('/home');
   Object.assign(state, { counts: data.counts });
-  const cards = [['inbox', '결재 대기', '내 처리가 필요한 문서'], ['progress', '진행 중', '올린 뒤 결재 중인 문서'], ['drafts', '임시저장·반려', '마저 쓰거나 고칠 문서'], ['reference', '참조·공람', '아직 열어 보지 않은 문서', 'unread']];
-  const row = (doc) => `<a class="inbox-row" href="${href(doc.id)}"><span class="category-icon ${doc.category}">${icon(categories[doc.category].icon)}</span>
+  const cards = [['inbox', '결재 대기', '내 처리가 필요한 문서', 'inbox', 'approve'], ['progress', '진행 중', '올린 뒤 결재 중인 문서', 'progress', 'clock'], ['drafts', '임시저장·반려', '마저 쓰거나 고칠 문서', 'drafts', 'document'], ['reference', '참조·공람', '아직 열어 보지 않은 문서', 'unread', 'chat']];
+  const row = (doc) => `<a class="inbox-row" href="${href(doc.id)}">${clay(categoryClay[doc.category])}
     <div class="inbox-copy"><strong>${when(doc.urgent, '<b class="urgent-mark">긴급</b> ')}${esc(doc.title)}</strong><small>${esc([doc.author, formName(doc.form), doc.amount ? money(doc.amount) : ''].filter(Boolean).join(' · '))}</small></div><time>${clock(doc.updated)}</time></a>`;
   const waiting = (doc) => `<a class="inbox-row" href="${href(doc.id)}"><div class="inbox-copy"><strong>${esc(doc.title)}</strong><small>${doc.held ? '보류 · ' + esc(doc.held) : esc(doc.waiting) + ' 차례'}</small></div><time>${clock(doc.updated)}</time></a>`;
   const shortcuts = ['expense', 'purchase', 'leave', 'trip', 'memo'];
@@ -32,15 +32,14 @@ export async function home(content) {
   content.innerHTML = `${heading('업무 대시보드', '기안과 결재 현황을 확인하세요.', newLink(), day(state.session.today))}
     <section class="hero"><div class="hero-content"><span class="hero-label"><span></span> 내 결재함</span>
       <h2>${data.counts.inbox ? '검토할 문서가 <em>' + data.counts.inbox + '건</em> 있습니다' : '검토할 문서가 없습니다'}</h2>
-      <a class="button hero-button" href="#list/inbox">결재 대기함 열기</a></div>
-      <div class="folio" aria-hidden="true"><i></i><i></i><i></i></div></section>
-    ${when(guide.length, panel('시작 전에 확인해 주세요', '<div class="shortcut-list">' + guide.map(([link, name, text]) => `<a href="${link}"><span class="category-icon finance">${icon('gear')}</span><span><strong>${name}</strong><small>${text}</small></span><span class="shortcut-add" aria-hidden="true">›</span></a>`).join('') + '</div>'))}
+      <a class="button primary" href="#list/inbox">결재 대기함 열기</a></div>${clay(data.counts.inbox ? 'list' : 'approve')}</section>
+    ${when(guide.length, panel('시작 전에 확인해 주세요', '<div class="shortcut-list">' + guide.map(([link, name, text]) => `<a href="${link}">${clay('idea')}<span><strong>${name}</strong><small>${text}</small></span><span class="shortcut-add" aria-hidden="true">›</span></a>`).join('') + '</div>'))}
     ${when(extra, '<div class="notice-row">' + extra + '</div>')}
-    <div class="stat-grid">${cards.map(([key, label, sub, count]) => `<a href="#list/${key}" class="stat"><span class="stat-title">${icon(boxes[key][1])}${label}</span><strong>${data.counts[count || key]}<small>건</small></strong><span class="stat-note">${sub}</span></a>`).join('')}</div>
+    <div class="stat-grid">${cards.map(([key, label, sub, count, image]) => `<a href="#list/${key}" class="stat"><span class="stat-title">${label}</span>${clay(image)}<strong>${data.counts[count]}<small>건</small></strong><span class="stat-note">${sub}</span></a>`).join('')}</div>
     <div class="overview-grid">
       ${panel('나의 결재 대기', data.inbox.length ? '<div class="inbox-list">' + data.inbox.map(row).join('') + '</div>' : empty('지금 결재할 문서가 없습니다.'), '<a class="quiet-link" href="#list/inbox">전체 보기</a>')}
       <div>${when(data.progress.length, panel('내 문서 진행 상황', '<div class="inbox-list">' + data.progress.map(waiting).join('') + '</div>'))}
-      ${panel('빠른 기안', '<div class="shortcut-list">' + shortcuts.map((key) => `<a href="#new/${key}"><span class="category-icon ${forms()[key].category}">${icon(categories[forms()[key].category].icon)}</span><span><strong>${formName(key)}</strong><small>${categories[forms()[key].category].name}</small></span><span class="shortcut-add" aria-hidden="true">+</span></a>`).join('') + '</div>')}</div>
+      ${panel('빠른 기안', '<div class="shortcut-list">' + shortcuts.map((key) => `<a href="#new/${key}">${clay(categoryClay[forms()[key].category])}<span><strong>${formName(key)}</strong><small>${categories[forms()[key].category].name}</small></span><span class="shortcut-add" aria-hidden="true">+</span></a>`).join('') + '</div>')}</div>
     </div>
     ${panel('최근 문서', documentTable(data.recent), '<a class="quiet-link" href="#list/all">전체 문서</a>')}`;
 }

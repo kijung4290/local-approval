@@ -10,7 +10,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkBackup, databaseName, restoreBackup, startHost } from '../src/host.mjs';
 import { application, findHosts, isPrivate } from '../src/network.mjs';
 import { fingerprint, pairingCode } from '../src/tls.mjs';
-import { startArchive, safeName } from './archive.mjs';
+import { renderDocument, startArchive } from './archive.mjs';
+import { safeName } from '../src/util.mjs';
 import { openConfig } from './config.mjs';
 import { firewallReady, openFirewall } from './firewall.mjs';
 import { startUpdates } from './updater.mjs';
@@ -140,7 +141,7 @@ function stopHost() {
 
 async function runHost(hidden, fresh = false) {
   const { folder, port, lan, keepAwake } = config.get();
-  host = await startHost({ folder, port, lan, mustExist: !fresh, version: app.getVersion(), extraBackup: () => config.get().extraBackup, onProblem: problem });
+  host = await startHost({ folder, port, lan, mustExist: !fresh, version: app.getVersion(), extraBackup: () => config.get().extraBackup, renderPdf: (data) => renderDocument(folder, data), onProblem: problem });
   base = host.address;
   trusted = host.tls?.fingerprint || '';
   archive = startArchive({ store: host.store, folder, onProblem: problem });
@@ -371,7 +372,7 @@ function registerIpc() {
   handle('demo', async () => {
     stopHost();
     demo = true;
-    host = await startHost({ folder: join(userData, 'demo'), port: await pickPort(8807), demo: true, version: app.getVersion(), onProblem: problem });
+    host = await startHost({ folder: join(userData, 'demo'), port: await pickPort(8807), demo: true, version: app.getVersion(), renderPdf: (data) => renderDocument(join(userData, 'demo'), data), onProblem: problem });
     base = host.address;
     await loadApp();
     return true;

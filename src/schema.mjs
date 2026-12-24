@@ -68,7 +68,7 @@ export const base = `
   CREATE TABLE IF NOT EXISTS rules (form TEXT PRIMARY KEY, instruction TEXT NOT NULL, approvers TEXT NOT NULL);
 `;
 
-const steps = [
+export const steps = [
   // 1단계: 협조·전결·대결·공람·직인·부재 등 기관 결재 방식
   `
   ALTER TABLE users ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0;
@@ -165,6 +165,15 @@ const steps = [
     document_id INTEGER PRIMARY KEY REFERENCES documents(id), seal_id INTEGER REFERENCES images(id), sealed TEXT, sealed_by TEXT,
     sent TEXT, method TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', sent_by TEXT
   );
+  `,
+  // 2단계: PDF 양식. base는 어떤 업무로 처리할지(휴가대장·원장 등)를 뜻하고, 기본 양식에서는 form과 같다.
+  `
+  ALTER TABLE documents ADD COLUMN base TEXT NOT NULL DEFAULT '';
+  UPDATE documents SET base = form;
+  CREATE TABLE form_files (id INTEGER PRIMARY KEY, filename TEXT NOT NULL, data BLOB NOT NULL, sizes TEXT NOT NULL, created TEXT NOT NULL);
+  ALTER TABLE custom_forms ADD COLUMN file_id INTEGER REFERENCES form_files(id);
+  ALTER TABLE custom_forms ADD COLUMN base TEXT NOT NULL DEFAULT '';
+  ALTER TABLE custom_forms ADD COLUMN layout TEXT NOT NULL DEFAULT '';
   `
 ];
 

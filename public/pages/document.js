@@ -1,6 +1,7 @@
 import { retentionLabel, sendMethods, stepKinds } from '../catalog.js';
-import { actionForm, api, ask, clock, day, empty, err, esc, field, fileSize, formName, heading, href, modal, notify, panel, personOptions, qs, refresh, select, shell, state, status, user, when } from '../core.js';
-import { paperHtml } from '../paper.js';
+import { actionForm, api, ask, clock, day, empty, err, esc, field, fileSize, formName, heading, href, modal, notify, panel, personOptions, qs, refresh, select, state, status, user, when } from '../core.js';
+import { appendixHtml, paperHtml, pdfBoxes } from '../paper.js';
+import { drawBoxes, openPdf, pdfError } from '../pdf-view.js';
 import { peoplePicker } from './compose.js';
 import { passwordField } from './lists.js';
 
@@ -53,8 +54,8 @@ export async function details(content, route) {
   const [doc, office] = await Promise.all([api(base.slice(4) + (route.query.via ? '?' + qs({ via: route.query.via }) : '')), api('/office')]);
   const { turn } = doc;
   const action = (name, label, className = '') => `<button class="button ${className}" type="button" data-action="${name}">${label}</button>`;
-  const more = [doc.canCopy && !doc.via && `<a class="button" href="#new/${doc.form}?copy=${doc.id}">복사해서 새 기안</a>`, doc.status === 'approved' && doc.form === 'purchase' && !doc.via && `<a class="button" href="#new/expense?from=${doc.id}">지출결의 작성</a>`,
-    doc.status === 'approved' && doc.form === 'trip' && doc.author_id === user().id && `<a class="button" href="#new/tripReport?from=${doc.id}">출장복명 작성</a>`].filter(Boolean).join('');
+  const more = [doc.canCopy && !doc.via && `<a class="button" href="#new/${doc.form}?copy=${doc.id}">복사해서 새 기안</a>`, doc.status === 'approved' && doc.base === 'purchase' && !doc.via && `<a class="button" href="#new/expense?from=${doc.id}">지출결의 작성</a>`,
+    doc.status === 'approved' && doc.base === 'trip' && doc.author_id === user().id && `<a class="button" href="#new/tripReport?from=${doc.id}">출장복명 작성</a>`].filter(Boolean).join('');
   const controls = `<div class="heading-actions">
     ${when(doc.canEdit, '<a class="button primary" href="#edit/' + doc.id + '">편집·상신</a>')}
     ${when(doc.canRecall, action('recall', '회수'))}
@@ -62,15 +63,17 @@ export async function details(content, route) {
     ${when(doc.canConfirm, '<button class="button primary" type="button" id="confirm">대결 내용 확인</button>')}
     ${when(doc.canCirculate, '<button class="button" type="button" id="circulate">공람</button>')}
     ${when(snapshot, '<a class="button" href="' + href(doc.id) + '">현재 문서</a>')}${when(!snapshot, more)}
-    <button class="button" type="button" id="print">인쇄</button>${when(shell?.savePdf, '<button class="button" type="button" id="pdf">PDF 저장</button>')}</div>`;
+    ${state.session.canPdf && !snapshot ? '<button class="button" type="button" id="pdf">인쇄·PDF</button>' : '<button class="button" type="button" id="print">인쇄</button>'}</div>`;
   const dispatch = doc.canSeal ? panel('발송 관리', `<div class="panel-fields"><dl class="plain-list"><div><dt>직인</dt><dd>${doc.dispatch?.sealed ? '날인 ' + clock(doc.dispatch.sealed) + ' · ' + esc(doc.dispatch.sealed_by) : '찍지 않음'}</dd></div><div><dt>발송</dt><dd>${doc.dispatch?.sent ? day(doc.dispatch.sent) + ' · ' + esc(doc.dispatch.method) + (doc.dispatch.note ? ' · ' + esc(doc.dispatch.note) : '') : '발송 전'}</dd></div></dl>
     <div class="heading-actions">${when(!doc.dispatch?.sealed, '<button type="button" class="button" id="seal">직인 찍기</button>')}<button type="button" class="button ${doc.dispatch?.sent ? '' : 'primary'}" id="send">${doc.dispatch?.sent ? '발송 기록 수정' : '발송 처리'}</button></div></div>`) : '';
   const linkRow = (link, via) => link.open === false ? `<div class="file-row muted"><span>${esc(link.title)}</span><small>${esc(link.number)}</small></div>` : `<a class="file-row" href="${href(link.id)}${via ? '?via=' + via : ''}"><span>${esc(link.title)}</span><small>${esc([link.number, formName(link.form)].filter(Boolean).join(' · '))}</small></a>`;
   const related = (doc.links?.length || doc.backlinks?.length) ? panel('관련 문서', '<div class="paper-files">' + (doc.links || []).map((link) => linkRow(link, doc.via || snapshot ? '' : doc.id)).join('') + (doc.backlinks || []).map((link) => linkRow(link)).join('') + '</div>') : '';
   const live = !snapshot && !doc.via;
-  content.innerHTML = `${heading(snapshot ? doc.revision + '차 상신 원본' : '문서 상세', doc.via ? '관련 문서로 연결되어 읽기 전용으로 보여 줍니다.' : '', controls)}
+  const image = (id) => '/api/images/' + id;
+  const appendix = doc.pdf ? appendixHtml(doc, office, image) : '';
+  content.innerHTML = `${heading(doc.title, [doc.formName, doc.number, snapshot ? doc.revision + '차 상신 원본' : '', doc.via ? '관련 문서로 연결되어 읽기 전용' : ''].filter(Boolean).join(' · '), controls)}
     ${when(doc.held, '<div class="notice held-note"><b>보류 중</b> ' + esc(doc.held) + '</div>')}
-    <div class="detail-grid"><div class="stack"><section class="panel document-paper">${paperHtml(doc, office, (id) => '/api/images/' + id)}</section>
+    <div class="detail-grid"><div class="stack">${doc.pdf ? '<section class="panel document-pdf" id="pdf-paper"></section>' + when(appendix, '<section class="panel document-paper">' + appendix + '</section>') : '<section class="panel document-paper">' + paperHtml(doc, office, image) + '</section>'}
       ${filesView(doc, base)}
       ${when(live && doc.canComment, panel('의견 나누기', `<ul class="timeline comments">${(doc.comments || []).map((row) => `<li><strong>${esc(row.name)}</strong><time>${clock(row.created)}</time><p>${esc(row.body)}</p></li>`).join('') || '<li class="muted">아직 의견이 없습니다.</li>'}</ul>
         <form class="comment-form" id="comment"><label><span class="sr-only">의견</span><textarea name="body" rows="2" maxlength="2000" required placeholder="문서를 볼 수 있는 사람에게 남길 의견"></textarea></label>${err}<button class="button" type="submit">남기기</button></form>`, '', 'no-print'))}
@@ -82,7 +85,18 @@ export async function details(content, route) {
   const on = (selector, callback) => content.querySelector(selector)?.addEventListener('click', callback);
   const quick = async (path, message) => { try { await api(path, 'POST', {}); notify(message); refresh(); } catch (error) { notify(error.message); } };
   on('#print', () => window.print());
-  on('#pdf', async () => { const saved = await shell.savePdf([doc.number, doc.title].filter(Boolean).join(' ')); if (saved) notify('PDF로 저장했습니다.'); });
+  // 보관 PC가 만든 PDF를 보여 준다. 뷰어 위쪽의 단추로 인쇄하거나, 파일로 내려받는다.
+  on('#pdf', async () => {
+    const link = base + '/pdf' + (doc.via ? '?via=' + doc.via + '&' : '?');
+    const waiting = modal('인쇄·PDF', '<p class="panel-note">결재문서 PDF를 만들고 있습니다. 잠시만 기다려 주세요.</p>');
+    try { await api(link.slice(4) + 'prepare=1'); } catch (error) { waiting.querySelector('.panel-note').textContent = error.message; return; }
+    if (!waiting.open || !waiting.querySelector('.panel-note')) return;
+    modal('인쇄·PDF', `<iframe class="preview" src="${esc(link)}" title="결재문서 PDF"></iframe><div class="dialog-foot"><span class="muted">뷰어 위쪽의 인쇄 단추를 누르거나 파일로 저장하세요.</span><a class="button primary" href="${esc(link)}save=1" download>PDF 내려받기</a></div>`, true);
+  });
+  if (doc.pdf) {
+    const target = content.querySelector('#pdf-paper');
+    openPdf(target, '/api/forms/file/' + doc.pdf.file).then((viewer) => drawBoxes(viewer, pdfBoxes(doc, office, image)), (error) => pdfError(target, error));
+  }
   on('#confirm', () => quick('/documents/' + doc.id + '/confirm', '대결 내용을 확인했습니다.'));
   on('#seal', () => ask('직인 찍기', '찍기', '<p>발신명의 옆에 기관 직인을 찍고, 누가 언제 찍었는지 직인 대장에 남깁니다.</p>', async () => { await api('/documents/' + doc.id + '/seal', 'POST', {}); notify('직인을 찍었습니다.'); refresh(); }));
   on('#send', () => ask('발송 처리', '저장', `<div class="field-grid">${field('date', '발송일', doc.dispatch?.sent || state.session.today, { type: 'date', required: true })}${select('method', '발송 방법', sendMethods.map((item) => [item, item]), doc.dispatch?.method)}</div>${field('note', '메모 (등기번호 등)', doc.dispatch?.note || '', { max: 300 })}`, async (data) => {

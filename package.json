@@ -1,6 +1,6 @@
 {
   "name": "local-approval",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "기관 안에서 PC 한 대에 보관하며 쓰는 전자결재",
   "author": "parkjuim",
   "license": "MIT",
@@ -18,7 +18,9 @@
     "dist": "electron-builder --win --x64 --publish never"
   },
   "dependencies": {
-    "electron-updater": "6.8.11"
+    "electron-updater": "6.8.11",
+    "pdf-lib": "1.17.1",
+    "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {
     "electron": "45.0.0",
