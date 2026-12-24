@@ -1,0 +1,36 @@
+appId: kr.parkjuim.local-approval
+productName: 복지관 전자결재
+asar: true
+directories:
+  output: dist
+files:
+  - electron/**/*
+  - public/**/*
+  - src/**/*
+  - build/icon.png
+  - build/dot.png
+  - package.json
+electronLanguages: [ko, en-US]
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+  signExecutable: false
+nsis:
+  artifactName: LocalApproval-Setup-${version}-${arch}.${ext}
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: 복지관 전자결재
+  deleteAppDataOnUninstall: false
+  installerLanguages: [ko_KR]
+publish:
+  provider: generic
+  url: https://github.com/kijung4290/local-approval/releases/latest/download/
+  publishAutoUpdate: true

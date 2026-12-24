@@ -1,0 +1,25 @@
+{
+  "name": "local-approval",
+  "version": "1.0.0",
+  "description": "기관 안에서 PC 한 대에 보관하며 쓰는 전자결재",
+  "author": "parkjuim",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "electron/main.mjs",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "app": "electron .",
+    "start": "node --no-warnings server.mjs",
+    "demo": "node --no-warnings server.mjs --demo",
+    "test": "node --no-warnings --test \"test/*.test.mjs\"",
+    "dist": "electron-builder --win --x64 --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.0.0",
+    "electron-builder": "26.18.0"
+  }
+}

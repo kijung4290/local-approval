@@ -1,0 +1,84 @@
+.paper { background: #fff; color: #111; padding: 2rem 2.1rem; font: 15px/1.7 "Malgun Gothic", "맑은 고딕", sans-serif; overflow-wrap: anywhere; }
+.paper table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.paper th, .paper td { border: 1px solid #8b979f; padding: .36rem .6rem; text-align: left; vertical-align: middle; background: none; color: inherit; font-size: inherit; white-space: normal; }
+.paper th { background: #f3f6f7; font-weight: 700; }
+.paper tr:last-child td, .paper tr:last-child th, .rich tr:last-child td, .rich tr:last-child th { border-bottom: 1px solid #8b979f; }
+.paper tbody tr:hover, .rich tbody tr:hover { background: none; }
+.paper td:first-child, .paper th:first-child, .rich td:first-child, .rich th:first-child { padding-left: .6rem; }
+.paper .align-center { text-align: center; }
+.paper .align-right { text-align: right; }
+.paper-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 1.2rem; margin-bottom: 1rem; }
+.paper-name { min-width: 150px; }
+.paper-name small { font-size: 14px; color: #4a5a64; }
+.paper-name h2 { font-size: 27px; letter-spacing: .02em; margin: .15rem 0 0; }
+.paper .sign-table { width: auto; }
+.paper .sign-table th, .paper .sign-table td { text-align: center; padding: .16rem .3rem; min-width: 74px; font-size: 13px; }
+.paper .sign-table tr:last-child td, .paper .sign-table .sign-title { border-bottom: 1px solid #8b979f; }
+.paper .sign-table .sign-title { min-width: 28px; width: 28px; padding: .1rem; line-height: 1.6; }
+.paper .sign-table .sign-marks td { height: 70px; position: relative; padding-top: 14px; }
+.sign-marks small { position: absolute; top: 1px; left: 4px; font-size: 11px; color: #35505c; font-weight: 700; }
+.sign-dates td { height: 24px; font-variant-numeric: tabular-nums; }
+.stamp { width: 48px; height: 48px; display: inline-block; vertical-align: middle; }
+.stamp text { font-family: "Batang", "바탕", serif; }
+.sign { max-width: 68px; max-height: 54px; object-fit: contain; vertical-align: middle; }
+.sign-empty { color: #8a979f; }
+.sign-reject { color: #b03a2e; }
+.paper .receipt { width: auto; margin-top: .6rem; color: #a5302a; }
+.paper .receipt th, .paper .receipt td { border-color: #c8322b; background: none; padding: .1rem .55rem; font-size: 12.5px; text-align: center; }
+.paper-facts th { width: 15%; white-space: nowrap; }
+.paper-facts td { width: 35%; }
+.paper-title td { font-size: 16px; font-weight: 700; }
+.paper .urgent { color: #b03a2e; }
+.paper-items { margin-top: 1rem; }
+.paper-items caption { text-align: left; font-weight: 700; padding: 0 0 .3rem; font-size: 14px; }
+.paper-items thead th, .paper-items tfoot th { text-align: center; }
+.paper .paper-items .align-right { text-align: right; font-variant-numeric: tabular-nums; }
+.paper-body { min-height: 190px; padding: 1.2rem .3rem; }
+.rich p, .rich h3, .rich ul, .rich ol { margin: 0 0 .15rem; white-space: pre-wrap; }
+.rich h3 { font-size: 17px; margin: .5rem 0 .2rem; letter-spacing: 0; }
+.rich ul, .rich ol { padding-left: 1.6rem; }
+.rich table { width: 100%; border-collapse: collapse; margin: .4rem 0; font-size: 14px; }
+.rich th, .rich td { border: 1px solid #8b979f; padding: .3rem .5rem; text-align: left; font-size: inherit; color: inherit; white-space: pre-wrap; }
+.rich th { background: #f3f6f7; }
+.rich-table { overflow-x: auto; }
+.rich .align-center { text-align: center; }
+.rich .align-right { text-align: right; }
+.paper-attached { display: flex; gap: 1rem; padding: .3rem; margin: 0; }
+.paper-attached dt { font-weight: 700; white-space: nowrap; }
+.paper-attached dd { margin: 0; }
+.paper-agree { margin-top: .6rem; }
+.paper-agree th { width: 15%; }
+.gap { display: inline-block; width: 1.8rem; }
+.paper-notes { margin-top: .8rem; font-size: 14px; }
+.paper-notes h3 { font-size: 14px; }
+.paper-notes ul { margin: .2rem 0 0; padding-left: 1.2rem; }
+.paper-seal { margin-top: 1rem; font-size: 11px; color: #75838c; text-align: right; }
+.letter-org { text-align: center; font-size: 28px; letter-spacing: .12em; margin: 0 0 1.4rem; }
+.letter-head { display: grid; grid-template-columns: 4.2rem 1fr; gap: .15rem .4rem; border-bottom: 2px solid #333; padding: 0 0 .7rem; margin: 0; }
+.letter-head dt, .letter-head dd { margin: 0; }
+.letter .paper-body { min-height: 330px; }
+.letter-signer { text-align: center; font-size: 25px; font-weight: 700; letter-spacing: .1em; margin: 2.2rem 0 1.8rem; min-height: 74px; }
+.letter-signer span { position: relative; display: inline-block; padding: .9rem 0; }
+.letter-signer .seal { position: absolute; right: -38px; top: -4px; width: 78px; height: 78px; object-fit: contain; mix-blend-mode: multiply; }
+.letter-foot { border-top: 2px solid #333; padding-top: .55rem; font-size: 13.5px; line-height: 1.85; }
+.letter-person { display: inline-block; margin-right: 1.7rem; }
+.letter-person small { font-weight: 700; }
+
+@media (max-width: 720px) {
+  .paper { padding: 1.1rem .9rem; }
+  .paper-top { flex-direction: column; align-items: stretch; }
+  .paper .sign-table { display: block; overflow-x: auto; width: 100%; }
+  .paper-facts tbody, .paper-facts tr { display: block; }
+  .paper-facts tr { display: grid; grid-template-columns: 6.6rem 1fr; }
+  .paper .paper-facts th, .paper .paper-facts td { width: auto; white-space: normal; border-bottom: 0; }
+  .paper .paper-facts tr:last-child td:last-child, .paper .paper-facts tr:last-child th:nth-last-child(2) { border-bottom: 1px solid #8b979f; }
+}
+@media print {
+  .paper { padding: 0; font-size: 10.5pt; line-height: 1.55; }
+  .paper th, .paper td { padding: .26rem .5rem; }
+  .paper-body { min-height: 70px; padding: .8rem .2rem; }
+  .paper-notes, .paper-attached { break-inside: avoid; }
+  .paper tr, .sign-table, .letter-foot, .letter-signer { break-inside: avoid; }
+  .paper th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .rich-table { overflow: visible; }
+}

@@ -1,0 +1,341 @@
+import { accesses, categories, defaultAccess, disclosures, retentionLabel, retentions, stepKinds } from '../catalog.js';
+import { actionForm, api, ask, check, departments, err, esc, field, fileSize, forms, formName, heading, href, icon, kind, money, notify, option, panel, personOptions, qs, select, state, upload, user, when } from '../core.js';
+import { fromDom, fromHtml, fromPlain, toHtml } from '../rich.js';
+
+const move = (list, from, to) => list.splice(to, 0, ...list.splice(from, 1));
+
+// 결재선 만들기: 순서대로 결재하되, 나란히 놓인 협조자는 동시에 검토한다.
+export function linePicker(target, people, starting = []) {
+  let values = starting.filter((step) => people.some((person) => person.id === step.id)).map(({ id, kind: type }) => ({ id, kind: type }));
+  target.innerHTML = `<div class="picker-input"><label><span class="sr-only">직원 선택</span><select data-person></select></label><label class="picker-kind"><span class="sr-only">결재 구분</span><select data-kind>${Object.entries(stepKinds).map(([key, name]) => option(key, name)).join('')}</select></label><button class="button" type="button">추가</button></div><ol class="picker-list"></ol>`;
+  const person = target.querySelector('[data-person]');
+  const list = target.querySelector('ol');
+  const paint = () => {
+    person.innerHTML = personOptions(people.filter((item) => !values.some((step) => step.id === item.id)));
+    let stage = 0;
+    list.innerHTML = values.map((step, index) => {
+      const item = people.find((row) => row.id === step.id);
+      const together = step.kind === 'agree' && values[index - 1]?.kind === 'agree';
+      if (!together) stage += 1;
+      return `<li class="${step.kind}"><span class="picker-name"><b>${stage}</b>${esc(item.name)}<small>${esc(item.position + ' · ' + item.department)}${together ? ' · 동시 협조' : ''}</small></span>
+        <span class="picker-actions"><button type="button" data-at="${index}" data-do="kind" aria-label="${esc(item.name)} 결재 구분 바꾸기">${stepKinds[step.kind]}</button><button type="button" data-at="${index}" data-do="up" aria-label="${esc(item.name)} 위로" ${index ? '' : 'disabled'}>↑</button><button type="button" data-at="${index}" data-do="down" aria-label="${esc(item.name)} 아래로" ${index < values.length - 1 ? '' : 'disabled'}>↓</button><button type="button" data-at="${index}" data-do="remove" aria-label="${esc(item.name)} 빼기">빼기</button></span></li>`;
+    }).join('');
+  };
+  target.querySelector('.picker-input button').addEventListener('click', () => {
+    if (!person.value) return;
+    if (values.length >= 15) { notify('결재선은 15명까지 지정할 수 있습니다.'); return; }
+    values.push({ id: Number(person.value), kind: target.querySelector('[data-kind]').value });
+    paint();
+    person.focus();
+  });
+  list.addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const at = Number(button.dataset.at);
+    const act = button.dataset.do;
+    if (act === 'remove') values.splice(at, 1);
+    if (act === 'up') move(values, at, at - 1);
+    if (act === 'down') move(values, at, at + 1);
+    if (act === 'kind') values[at].kind = values[at].kind === 'approve' ? 'agree' : 'approve';
+    paint();
+  });
+  paint();
+  return { get: () => values.map((step) => ({ ...step })), set(next) { values = next.filter((step) => people.some((item) => item.id === step.id)).map(({ id, kind: type }) => ({ id, kind: type })); paint(); } };
+}
+
+// 참조·공람 대상 고르기: 한 명씩 또는 부서 전체를 넣는다.
+export function peoplePicker(target, people, starting = []) {
+  const values = starting.filter((id) => people.some((person) => person.id === id));
+  target.innerHTML = '<div class="picker-input"><label><span class="sr-only">직원 또는 부서 선택</span><select></select></label><button class="button" type="button">추가</button></div><ul class="chip-list"></ul>';
+  const box = target.querySelector('select');
+  const paint = () => {
+    const rest = people.filter((person) => !values.includes(person.id));
+    box.innerHTML = personOptions(rest, '', '직원·부서 선택') + (rest.length ? '<optgroup label="부서 전체">' + option('all', '전 직원') + departments(rest).map((name) => option('d:' + name, name + ' 전체')).join('') + '</optgroup>' : '');
+    target.querySelector('ul').innerHTML = values.map((id) => { const person = people.find((row) => row.id === id); return `<li>${esc(person.name)} <small>${esc(person.department)}</small><button type="button" data-id="${id}" aria-label="${esc(person.name)} 빼기">×</button></li>`; }).join('');
+  };
+  target.querySelector('.picker-input button').addEventListener('click', () => {
+    const { value } = box;
+    if (!value) return;
+    const added = value === 'all' ? people : value.startsWith('d:') ? people.filter((person) => person.department === value.slice(2)) : [people.find((person) => person.id === Number(value))];
+    added.forEach((person) => { if (!values.includes(person.id)) values.push(person.id); });
+    paint();
+  });
+  target.querySelector('ul').addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if (button) { values.splice(values.indexOf(Number(button.dataset.id)), 1); paint(); }
+  });
+  paint();
+  return () => [...values];
+}
+
+// 본문 편집기. 한글·워드·엑셀에서 표를 복사해 붙여 넣을 수 있다.
+export function editor(target, model) {
+  const tools = [['bold', '<b>가</b>', '굵게'], ['underline', '<u>가</u>', '밑줄'], ['heading', '제목', '소제목'], ['insertUnorderedList', '• 목록', '글머리 목록'], ['insertOrderedList', '1. 목록', '번호 목록'],
+    ['justifyLeft', '왼쪽', '왼쪽 맞춤'], ['justifyCenter', '가운데', '가운데 맞춤'], ['justifyRight', '오른쪽', '오른쪽 맞춤'], ['table', '표', '표 넣기'], ['row', '+줄', '아래에 줄 추가'], ['col', '+칸', '오른쪽에 칸 추가'], ['delrow', '−줄', '이 줄 지우기'], ['delcol', '−칸', '이 칸 지우기'], ['undo', '↶', '되돌리기']];
+  target.innerHTML = `<div class="editor"><div class="editor-tools" role="toolbar" aria-label="본문 꾸미기">${tools.map(([key, label, title]) => `<button type="button" data-tool="${key}" title="${title}" aria-label="${title}">${label}</button>`).join('')}</div>
+    <div class="editor-body rich" contenteditable="true" role="textbox" aria-multiline="true" aria-label="본문" spellcheck="false"></div></div>`;
+  const area = target.querySelector('.editor-body');
+  area.innerHTML = toHtml(model?.length ? model : fromPlain(''));
+  const run = (command, value) => { area.focus(); document.execCommand(command, false, value); };
+  document.execCommand('defaultParagraphSeparator', false, 'p');
+  const cellNow = () => { const node = window.getSelection()?.anchorNode; const element = node?.nodeType === 1 ? node : node?.parentElement; const cell = element?.closest('td,th'); return cell && area.contains(cell) ? cell : null; };
+  const changed = () => { state.dirty = true; };
+  const tableTools = {
+    row(cell) { const from = cell.parentElement; const row = from.cloneNode(true); [...row.cells].forEach((item) => { item.innerHTML = '<br>'; item.removeAttribute('rowspan'); }); from.after(row); },
+    col(cell) { const at = cell.cellIndex; [...cell.closest('table').rows].forEach((row) => { const base = row.cells[Math.min(at, row.cells.length - 1)]; const made = document.createElement(base.tagName); made.innerHTML = '<br>'; base.after(made); }); },
+    delrow(cell) { const table = cell.closest('table'); cell.parentElement.remove(); if (!table.rows.length) table.remove(); },
+    delcol(cell) { const table = cell.closest('table'); const at = cell.cellIndex; [...table.rows].forEach((row) => row.cells[at]?.remove()); if (![...table.rows].some((row) => row.cells.length)) table.remove(); }
+  };
+  target.querySelector('.editor-tools').addEventListener('mousedown', (event) => event.preventDefault());
+  target.querySelector('.editor-tools').addEventListener('click', (event) => {
+    const tool = event.target.closest('button')?.dataset.tool;
+    if (!tool) return;
+    if (tool === 'heading') run('formatBlock', document.queryCommandValue('formatBlock') === 'h3' ? 'p' : 'h3');
+    else if (tool === 'table') run('insertHTML', '<table><tbody><tr>' + '<th><br></th>'.repeat(3) + '</tr>' + ('<tr>' + '<td><br></td>'.repeat(3) + '</tr>').repeat(2) + '</tbody></table><p><br></p>');
+    else if (Object.hasOwn(tableTools, tool)) {
+      const cell = cellNow();
+      if (cell) tableTools[tool](cell);
+      else notify('표 안의 칸을 먼저 눌러 주세요.');
+    } else run(tool);
+    changed();
+  });
+  area.addEventListener('input', changed);
+  area.addEventListener('paste', (event) => {
+    event.preventDefault();
+    const html = event.clipboardData.getData('text/html');
+    const text = event.clipboardData.getData('text/plain');
+    if (html && !cellNow()) {
+      const pasted = fromHtml(html);
+      if (pasted.length) { run('insertHTML', toHtml(pasted)); return; }
+    }
+    run('insertText', text);
+  });
+  area.addEventListener('drop', (event) => event.preventDefault());
+  return { get: () => fromDom(area), set: (next) => { area.innerHTML = toHtml(next); } };
+}
+
+// 품목 내역표. 엑셀에서 여러 줄을 복사해 적요 칸에 붙여 넣으면 줄이 나뉘어 들어간다.
+function itemsEditor(target, starting, onTotal) {
+  let rows = (starting || []).map((row) => ({ ...row }));
+  const blank = () => ({ name: '', spec: '', qty: 1, price: '' });
+  const number = (value) => Number(String(value ?? '').replace(/[,\s원]/g, '')) || 0;
+  const total = () => rows.reduce((sum, row) => sum + Math.round((number(row.qty) || 1) * number(row.price)), 0);
+  const sums = () => {
+    target.querySelectorAll('[data-sum]').forEach((cell) => { const row = rows[cell.dataset.sum]; cell.textContent = money(Math.round((number(row.qty) || 1) * number(row.price))); });
+    if (rows.length) target.querySelector('tfoot td').textContent = money(total());
+    onTotal(rows.length ? total() : null);
+  };
+  const paint = () => {
+    const input = (row, index, key, label, extra = '') => `<td><input data-row="${index}" data-key="${key}" value="${esc(row[key])}" aria-label="${index + 1}번째 줄 ${label}" ${extra}></td>`;
+    target.innerHTML = (rows.length ? `<div class="table-scroll"><table class="items-table"><thead><tr><th>적요</th><th>규격</th><th>수량</th><th>단가</th><th>금액</th><th><span class="sr-only">삭제</span></th></tr></thead><tbody>${rows.map((row, index) => '<tr>' + input(row, index, 'name', '적요', 'maxlength="100"') + input(row, index, 'spec', '규격', 'maxlength="100"') + input(row, index, 'qty', '수량', 'inputmode="decimal"') + input(row, index, 'price', '단가', 'inputmode="numeric"') +
+      `<td class="align-right" data-sum="${index}"></td><td><button type="button" class="text-button" data-remove="${index}" aria-label="${index + 1}번째 줄 삭제">×</button></td></tr>`).join('')}</tbody><tfoot><tr><th colspan="4">합계</th><td class="align-right"></td><td></td></tr></tfoot></table></div>` : '') +
+      `<button type="button" class="button" data-add>${rows.length ? '줄 추가' : '내역표 작성'}</button>`;
+    sums();
+  };
+  target.addEventListener('input', (event) => { const { row, key } = event.target.dataset; if (key) { rows[row][key] = event.target.value; state.dirty = true; sums(); } });
+  target.addEventListener('paste', (event) => {
+    const text = event.clipboardData.getData('text/plain');
+    if (event.target.dataset.key !== 'name' || !/[\t\n]/.test(text.trim())) return;
+    event.preventDefault();
+    const pasted = text.trim().split(/\r?\n/).map((line) => line.split('\t').map((cell) => cell.trim())).filter((cells) => cells[0]).slice(0, 60);
+    const made = pasted.map(([name, ...cells]) => cells.length >= 3 ? { name, spec: cells[0], qty: number(cells[1]) || 1, price: number(cells[2]) } : cells.length === 2 ? { name, spec: '', qty: number(cells[0]) || 1, price: number(cells[1]) } : { name, spec: '', qty: 1, price: number(cells[0]) });
+    rows.splice(Number(event.target.dataset.row), 1, ...made);
+    state.dirty = true;
+    paint();
+  });
+  target.addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    if ('add' in button.dataset) rows.push(blank());
+    else rows.splice(Number(button.dataset.remove), 1);
+    state.dirty = true;
+    paint();
+    if ('add' in button.dataset) target.querySelector(`[data-row="${rows.length - 1}"]`)?.focus();
+  });
+  paint();
+  return () => rows.filter((row) => String(row.name).trim() || number(row.price)).map((row) => ({ name: String(row.name), spec: String(row.spec || ''), qty: number(row.qty) || 1, price: number(row.price) }));
+}
+
+const budgetKind = (form, id) => form === 'income' ? 'income' : form === 'budgetChange' && id === 'budgetId' ? null : 'expense';
+function dataField(item, previous, form, sources) {
+  const name = 'data_' + item.id;
+  const value = previous[item.id] ?? '';
+  const label = esc(item.label) + (item.required ? ' <span class="required" title="상신할 때 꼭 필요합니다">*</span>' : '');
+  if (item.type === 'items') return `<div class="labelled wide"><span class="label">${label}</span><div data-items="${item.id}"></div></div>`;
+  if (item.type === 'textarea') return `<label class="wide"><span>${label}</span><textarea name="${name}" rows="4" maxlength="3000">${esc(value)}</textarea></label>`;
+  const choices = {
+    select: () => item.options.map((row) => [row, row]),
+    budget: () => sources.budgets.filter((row) => !budgetKind(form, item.id) || row.kind === budgetKind(form, item.id)).map((row) => [row.id, `${row.year} · ${row.code} ${row.name} (잔액 ${money(row.initial + row.adjustment - row.used)})`]),
+    leave: () => sources.leaves.map((row) => [row.id, `${row.kind} ${row.start} ~ ${row.end} (${row.days}일)`])
+  }[item.type];
+  if (choices) return `<label><span>${label}</span><select name="${name}">${option('', '선택해 주세요', value)}${choices().map(([key, title]) => option(key, title, value)).join('')}</select></label>`;
+  if (item.type === 'person') return `<label><span>${label}</span><select name="${name}">${personOptions(sources.people, value, '지정 안 함')}</select></label>`;
+  const types = { money: 'number', number: 'number', days: 'number', date: 'date', time: 'time' };
+  return field(name, label, value, { type: types[item.type], step: item.type === 'days' ? '0.5' : undefined, min: { days: 0.5, money: 1, number: 0 }[item.type], max: item.type === 'text' ? 400 : undefined });
+}
+
+export const formCards = () => Object.entries(categories).map(([category, item]) => panel(item.name, '<div class="form-cards">' + Object.entries(forms()).filter(([, form]) => form.category === category && form.active !== false).map(([key, form]) =>
+  `<a href="#new/${key}"><span class="category-icon ${category}">${icon(item.icon)}</span><strong>${esc(form.name)}</strong></a>`).join('') + '</div>')).join('');
+
+export async function compose(content, route) {
+  const editing = route.page === 'edit';
+  if (!editing && (!Object.hasOwn(forms(), route.id || '') || forms()[route.id].active === false)) {
+    content.innerHTML = heading('새 기안', '업무에 맞는 문서 양식을 선택하세요. 필요한 양식은 관리자 설정에서 직접 만들 수 있습니다.') + formCards();
+    return;
+  }
+  const doc = editing ? await api('/documents/' + Number(route.id)) : null;
+  if (doc && !doc.canEdit) throw new Error('현재 편집할 수 없는 문서입니다.');
+  // 다른 문서를 바탕으로 쓰기: copy는 내용까지 가져오고, from은 품의 내용을 결의서로 옮기고 관련 문서로 잇는다.
+  const sourceId = Number(route.query.copy || route.query.from) || 0;
+  const source = !editing && sourceId ? await api('/documents/' + sourceId) : null;
+  const key = doc?.form || route.id;
+  const form = forms()[key];
+  const [people, budgets, rules, lines, leaves] = await Promise.all([api('/people'), api('/budgets'), api('/rules'), api('/lines'), key === 'leaveCancel' ? api('/leave/mine') : []]);
+  const others = people.filter((person) => person.id !== user().id);
+  const rule = rules[key] || { steps: [], instruction: '' };
+  const first = doc || (source ? { ...source, title: route.query.copy ? source.title : source.title.replace(/(품의|신청)(서)?$/, '').trim() + ' ' + form.name, steps: route.query.copy ? source.steps : rule.steps, readers: [], links: route.query.from ? [source] : [] } : null);
+  const values = { ...first?.fields, ...(key === 'leaveCancel' && route.query.leave ? { leaveId: route.query.leave } : {}) };
+  if (!first && form.fields.some((item) => item.id === 'date')) values.date = state.session.today;
+  let docId = doc?.id;
+  let updated = doc?.updated;
+  let attachments = doc?.attachments || [];
+  const files = [];
+  const links = (first?.links || []).map((link) => ({ id: link.id, number: link.number, title: link.title }));
+  const limit = state.session.fileLimit;
+  const folders = state.catalog.folders.filter((item) => item.active || item.id === first?.folder_id);
+  content.innerHTML = `${heading(editing ? '기안 수정' : '새 기안', form.name, '<a class="button" href="' + (doc ? href(doc.id) : '#new') + '">' + (doc ? '문서 보기' : '양식 고르기') + '</a>')}
+    <form id="compose" novalidate>
+      <div class="compose-grid">
+        <div class="stack">
+          ${when(doc?.status === 'rejected', '<div class="notice rejected"><b>반려된 문서입니다.</b> ' + esc(doc?.steps.find((step) => step.decision === 'reject')?.comment) + '</div>')}
+          ${panel('문서 내용', `<div class="panel-fields"><div class="form-meta">${kind(form.category)} <strong>${esc(form.name)}</strong>${check('urgent', '긴급 문서', first?.urgent)}</div>
+            ${field('title', '제목', first?.title || '', { required: true, max: 150, placeholder: '문서 제목을 입력해 주세요' })}
+            <div class="field-grid">${form.fields.map((item) => dataField(item, values, key, { budgets, leaves, people: others })).join('')}</div>
+            <div class="labelled"><span class="label">본문</span><div id="editor"></div><small class="muted">한글·워드·엑셀의 표를 복사해 붙여 넣을 수 있습니다.</small></div></div>`)}
+          ${panel('첨부파일', `<div class="panel-fields"><label class="drop">파일을 끌어다 놓거나 눌러서 고르세요<input name="files" type="file" multiple></label><small class="muted">파일당 ${limit.bytes / 1048576}MB, 문서당 ${limit.count}개까지</small><div id="files-list"></div></div>`)}
+        </div>
+        <div class="stack">
+          ${panel('결재선', `<div class="panel-fields"><p class="muted">위에서부터 차례로 처리합니다. 나란히 놓인 협조자는 동시에 검토합니다. 마지막은 결재여야 합니다.</p><div id="steps"></div>
+            <div class="line-tools"><select id="saved-line" aria-label="저장한 결재선"></select><button type="button" class="button" id="save-line">저장</button></div></div>`)}
+          ${panel('참조자', '<div class="panel-fields"><p class="muted">상신하면 바로 문서를 볼 수 있습니다.</p><div id="readers"></div></div>')}
+          ${panel('관련 문서', '<div class="panel-fields"><p class="muted">연결한 문서는 이 문서의 결재자도 볼 수 있습니다.</p><div class="picker-input"><label><span class="sr-only">완료 문서 검색</span><input id="link-search" placeholder="완료 문서 제목·번호 검색"></label><button type="button" class="button" id="link-find">찾기</button></div><div id="link-results"></div><ul class="chip-list" id="links"></ul></div>')}
+          ${panel('보관 정보', `<div class="panel-fields">${select('retention', '보존기간', retentions.map((value) => [value, retentionLabel(value)]), first?.retention || form.retention)}
+            ${select('disclosure', '공개 구분', disclosures.map((value) => [value, value]), first?.disclosure || (key === 'outgoing' ? '공개' : '비공개'))}
+            ${form.category === 'hr' ? '<p class="muted">인사 문서는 결재선·참조자와 인사 담당만 볼 수 있습니다.</p>' : select('access', '완료 후 열람 범위', Object.entries(accesses), first?.access || defaultAccess(form.category))}
+            ${when(folders.length, select('folder_id', '문서철', [['', '지정 안 함'], ...folders.map((item) => [item.id, item.year + ' ' + item.name])], first?.folder_id))}</div>`)}
+        </div>
+      </div>
+      <div class="compose-footer">${err}<div class="form-actions">${when(doc && !doc.revision, '<button class="button danger" type="button" id="remove">삭제</button>')}<button class="button" type="submit" value="save">임시저장</button><button class="button primary" type="submit" value="submit">상신</button></div></div>
+    </form>`;
+  const find = (selector) => content.querySelector(selector);
+  const form$ = find('#compose');
+  const body = editor(find('#editor'), first ? first.rich || fromPlain(first.body) : fromPlain(rule.instruction || form.template || ''));
+  const steps = linePicker(find('#steps'), others, first ? first.steps : rule.steps);
+  const readers = peoplePicker(find('#readers'), others, first?.readers?.map((row) => row.id));
+  const amountInput = form$.elements.data_amount;
+  const itemReaders = Object.fromEntries([...content.querySelectorAll('[data-items]')].map((box) => [box.dataset.items, itemsEditor(box, values[box.dataset.items], (sum) => {
+    if (!amountInput) return;
+    amountInput.readOnly = sum != null;
+    if (sum != null) amountInput.value = sum || '';
+  })]));
+  form$.addEventListener('input', () => { state.dirty = true; });
+
+  let saved = lines;
+  const saveLine = find('#saved-line');
+  const paintLines = () => { saveLine.innerHTML = option('', '저장한 결재선 불러오기') + (rule.steps.length ? option('rule', '이 양식의 기본 결재선') : '') + saved.map((item) => option(item.id, item.name)).join(''); };
+  paintLines();
+  saveLine.addEventListener('change', () => {
+    const chosen = saveLine.value === 'rule' ? rule : saved.find((item) => item.id === Number(saveLine.value));
+    if (chosen) { steps.set(chosen.steps); state.dirty = true; }
+    saveLine.value = '';
+  });
+  find('#save-line').addEventListener('click', () => {
+    if (!steps.get().length) { notify('결재자를 먼저 지정해 주세요.'); return; }
+    ask('결재선 저장', '저장', field('name', '결재선 이름', '', { required: true, max: 40, placeholder: '예: 사업팀 지출' }), async ({ name }) => { saved = await api('/lines', 'POST', { name, steps: steps.get() }); paintLines(); notify('결재선을 저장했습니다.'); });
+  });
+
+  const paintLinks = () => { find('#links').innerHTML = links.map((link) => `<li>${esc([link.number, link.title].filter(Boolean).join(' '))}<button type="button" data-id="${link.id}" aria-label="${esc(link.title)} 연결 빼기">×</button></li>`).join(''); };
+  paintLinks();
+  const searchLinks = async () => {
+    const q = find('#link-search').value.trim();
+    if (!q) return;
+    try {
+      const found = (await api('/linkable?' + qs({ q }))).filter((item) => !links.some((link) => link.id === item.id));
+      find('#link-results').innerHTML = found.length ? '<ul class="result-list">' + found.map((item) => `<li><button type="button" data-id="${item.id}">${esc(item.title)}<small>${esc([item.number, formName(item.form), item.author].join(' · '))}</small></button></li>`).join('') + '</ul>' : '<p class="muted">찾은 문서가 없습니다.</p>';
+      find('#link-results').onclick = (event) => {
+        const chosen = found.find((item) => item.id === Number(event.target.closest('button')?.dataset.id));
+        if (!chosen) return;
+        links.push(chosen);
+        find('#link-results').textContent = '';
+        state.dirty = true;
+        paintLinks();
+      };
+    } catch (error) { notify(error.message); }
+  };
+  find('#link-find').addEventListener('click', searchLinks);
+  find('#link-search').addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); searchLinks(); } });
+  find('#links').addEventListener('click', (event) => { const id = Number(event.target.closest('button')?.dataset.id); if (id) { links.splice(links.findIndex((link) => link.id === id), 1); state.dirty = true; paintLinks(); } });
+
+  const fileInput = form$.elements.files;
+  const fileList = find('#files-list');
+  const paintFiles = () => {
+    fileList.innerHTML = [...attachments.map((file) => ({ ...file, saved: true })), ...files.map((file, index) => ({ filename: file.name, bytes: file.size, id: index }))].map((file) =>
+      `<div class="file-row"><span>${esc(file.filename)} <small>${fileSize(file.bytes)}${file.saved ? '' : ' · 저장 전'}</small></span><button type="button" class="text-button" data-${file.saved ? 'saved' : 'queued'}="${file.id}">삭제</button></div>`).join('');
+  };
+  const addFiles = (added) => {
+    if (attachments.length + files.length + added.length > limit.count) return notify('첨부파일은 최대 ' + limit.count + '개입니다.');
+    if (added.some((file) => !file.size || file.size > limit.bytes)) return notify('파일은 1바이트 이상 ' + limit.bytes / 1048576 + 'MB 이하여야 합니다.');
+    files.push(...added);
+    state.dirty = true;
+    return paintFiles();
+  };
+  fileInput.addEventListener('change', () => { const added = [...fileInput.files]; fileInput.value = ''; addFiles(added); });
+  const drop = find('.drop');
+  drop.addEventListener('dragover', (event) => { event.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', (event) => { event.preventDefault(); drop.classList.remove('over'); addFiles([...event.dataTransfer.files]); });
+  fileList.addEventListener('click', async (event) => {
+    const button = event.target.closest('button');
+    if (!button || form$.dataset.busy || button.disabled) return;
+    button.disabled = true;
+    try {
+      if ('queued' in button.dataset) files.splice(Number(button.dataset.queued), 1);
+      else {
+        await api('/documents/' + docId + '/files/' + button.dataset.saved, 'DELETE');
+        attachments = attachments.filter((file) => file.id !== Number(button.dataset.saved));
+      }
+      paintFiles();
+    } catch (error) { notify(error.message); button.disabled = false; }
+  });
+  paintFiles();
+  find('#remove')?.addEventListener('click', () => ask('임시저장 문서 삭제', '삭제', '<p>이 문서와 첨부파일을 지웁니다. 되돌릴 수 없습니다.</p>', async () => {
+    await api('/documents/' + docId, 'DELETE');
+    state.dirty = false;
+    notify('문서를 삭제했습니다.');
+    location.hash = '#list/drafts';
+  }));
+
+  state.dirty = false;
+  actionForm(form$, async (data, submitter) => {
+    if (!data.title.trim()) { form$.elements.title.focus(); throw new Error('제목을 입력해 주세요.'); }
+    const fields = Object.fromEntries(form.fields.map((item) => [item.id, itemReaders[item.id] ? itemReaders[item.id]() : data['data_' + item.id]]));
+    const saving = await api('/documents' + (docId ? '/' + docId : ''), docId ? 'PUT' : 'POST', {
+      form: key, title: data.title, rich: body.get(), fields, steps: steps.get(), readers: readers(), links: links.map((link) => link.id), updated,
+      urgent: data.urgent === '1', retention: data.retention, disclosure: data.disclosure, access: data.access, folder_id: data.folder_id || null
+    });
+    docId = saving.id;
+    updated = saving.updated;
+    if (!editing) history.replaceState(null, '', '#edit/' + docId);
+    while (files.length) {
+      attachments.push(await upload('/documents/' + docId + '/files', files[0], files[0].name));
+      files.shift();
+      paintFiles();
+    }
+    if (submitter?.value === 'submit') {
+      await api('/documents/' + docId + '/submit', 'POST', { updated });
+      notify('문서를 상신했습니다.');
+    } else notify('문서를 저장했습니다.');
+    state.dirty = false;
+    location.hash = href(docId);
+  });
+}

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+tmp/
+data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+tls.json
+*.log
+.env
