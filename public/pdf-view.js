@@ -74,7 +74,8 @@ export async function openPdf(target, url, { note = '', maxScale = 1.6 } = {}) {
     if (Math.abs(scroll.clientWidth - fitted) > 4) timer = setTimeout(draw, 120);
   });
   observer.observe(scroll);
-  await draw();
+  // 칸은 쪽 크기만 정해지면 바로 놓을 수 있다. 그림이 다 그려지기를 기다리지 않는다(가려진 창에서는 그리기가 멈춰 있다).
+  draw().catch((error) => console.error(error));
   return { pages, setZoom, note: target.querySelector('.pdf-note'), layer: (number) => pages[number - 1]?.layer };
 }
 
