@@ -72,7 +72,9 @@ const steps = [
   // 1단계: 협조·전결·대결·공람·직인·부재 등 기관 결재 방식
   `
   ALTER TABLE users ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE users ADD COLUMN first_until TEXT NOT NULL DEFAULT '';
   ALTER TABLE users ADD COLUMN sign_id INTEGER;
+  ALTER TABLE rules ADD COLUMN final TEXT NOT NULL DEFAULT '';
   ALTER TABLE documents ADD COLUMN rich TEXT NOT NULL DEFAULT '';
   ALTER TABLE documents ADD COLUMN retention TEXT NOT NULL DEFAULT '5';
   ALTER TABLE documents ADD COLUMN access TEXT NOT NULL DEFAULT 'line';

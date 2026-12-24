@@ -96,6 +96,8 @@ test('비밀번호를 바꾸기 전에는 다른 기능을 쓸 수 없고, 첨�
   assert.equal((await call('GET', '/api/backup', { cookie: mine })).status, 403);
   const doc = (await call('POST', '/api/documents', { cookie: mine, data: { form: 'memo', title: '첨부 시험', body: '', fields: {}, steps: [], readers: [] } })).json;
   const upload = (name, raw) => call('POST', `/api/documents/${doc.id}/files?name=${encodeURIComponent(name)}`, { cookie: mine, raw });
+  const tricky = (await upload('견적서\u202Efdp.exe', Buffer.from('x'))).json;
+  assert.equal(tricky.filename, '견적서_fdp.exe');
   const page = (await upload('공격.html', Buffer.from('<script>alert(1)</script>'))).json;
   const pdf = (await upload('문서.pdf', Buffer.from('%PDF-1.4 시험'))).json;
   const file = (key, query = '') => call('GET', `/api/documents/${doc.id}/files/${key}${query}`, { cookie: mine });
@@ -109,6 +111,14 @@ test('비밀번호를 계속 틀리면 잠시 막는다', async () => {
   let last;
   for (let count = 0; count < 11; count += 1) last = await call('POST', '/api/login', { data: { username: 'nobody', password: 'wrong' } });
   assert.equal(last.status, 429);
+  // 다른 아이디까지 막히지는 않지만, 중간에 자기 계정으로 로그인해도 주소별 횟수는 지워지지 않는다.
+  const login = (username, password) => call('POST', '/api/login', { data: { username, password } });
+  assert.equal((await login('staff', 'second-password')).status, 200);
+  await Promise.all(Array.from({ length: 25 }, (_, index) => login('guess' + index, 'wrong-password')));
+  assert.equal((await login('staff', 'second-password')).status, 429);
+  assert.ok(host.store.audit({ role: 'admin' }, 1).items.some((item) => item.action === '로그인 실패'));
+  const big = await call('POST', '/api/login', { data: { username: 'x'.repeat(9000), password: 'x' } });
+  assert.equal(big.status, 413);
 });
 
 test('같은 망의 앱이 보관 PC를 찾고, 이상한 응답은 버린다', async () => {

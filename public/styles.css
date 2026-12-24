@@ -404,6 +404,7 @@ input[readonly] { background: var(--wash); }
 dialog.wide { width: min(calc(100vw - 2rem), 980px); }
 .preview { display: block; width: 100%; height: min(76vh, 900px); border: 0; overflow: auto; background: #eef3f5; text-align: center; }
 .preview img { max-width: 100%; }
+.secret { font: 700 1rem Consolas, monospace; user-select: all; }
 .form-fields { display: grid; gap: .4rem; }
 .form-field-row { display: grid; grid-template-columns: 1.2fr 1fr 1.3fr auto auto; gap: .4rem; align-items: center; }
 .form-field-row > .check { grid-column: 4; }

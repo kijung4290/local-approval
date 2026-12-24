@@ -16,7 +16,7 @@ export function seedDemo(store) {
   const leader = addStaff('leader', '한도윤', '지역조직팀', '팀장');
   const manager = addStaff('manager', '윤가온', '사무국', '부장');
   const director = addStaff('director', '정다온', '기관장', '관장');
-  store.db.exec('UPDATE users SET must_change = 0');
+  store.db.exec("UPDATE users SET must_change = 0, first_until = ''");
   store.saveOffice(admin, { org: '행복마을복지관(체험)', postcode: '00000', address: '가상시 행복구 나눔로 1', phone: '000-000-0000', fax: '000-000-0001', email: 'hello@example.com', homepage: 'example.com', signer: '행복마을복지관장' });
   const budget = (kind, code, name, initial) => {
     store.saveBudget(finance, { kind, code, name, initial, year });

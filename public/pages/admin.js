@@ -7,6 +7,12 @@ const formEntries = () => Object.entries(forms()).filter(([, form]) => form.acti
 const formSelect = (current, id = '') => `<label>문서 양식<select name="form" ${id ? 'id="' + id + '"' : ''}>${formEntries().map(([key, form]) => option(key, categories[form.category].name + ' · ' + form.name, current)).join('')}</select></label>`;
 const click = (content, selector, callback) => content.querySelectorAll(selector).forEach((button) => button.addEventListener('click', async () => { try { await callback(button); } catch (error) { notify(error.message); } }));
 
+// 첫 비밀번호는 서버에도 원문이 남지 않으므로 이 창에서만 볼 수 있다.
+function showPasswords(rows) {
+  const active = modal('첫 비밀번호 전달', `<div class="dialog-form"><p>각자에게만 전달해 주세요. <b>이 창을 닫으면 다시 볼 수 없습니다.</b> 직원은 14일 안에 로그인해 비밀번호를 바꿔야 합니다.</p>${table(rows, ['이름', '아이디', '첫 비밀번호'], (row) => [esc(row.name), esc(row.username), '<code class="secret">' + esc(row.password) + '</code>'])}<div class="form-actions"><button type="button" class="button" id="password-csv">CSV 저장</button><button type="button" class="button primary" data-close>전달했습니다</button></div></div>`);
+  active.querySelector('#password-csv').addEventListener('click', () => csv('첫비밀번호', ['이름', '부서', '아이디', '첫 비밀번호'], rows.map((row) => [row.name, row.department, row.username, row.password])));
+}
+
 function employeeDialog(person, people) {
   const self = person?.id === user().id;
   ask(person ? '직원 계정 수정' : '직원 계정 등록', '저장', `${when(self, '<p class="muted">내 비밀번호는 화면 위쪽 계정 메뉴에서 변경할 수 있습니다.</p>')}
@@ -15,11 +21,11 @@ function employeeDialog(person, people) {
     ${field('department', '부서', person?.department, { required: true, max: 60, list: 'departments' })}${field('position', '직위', person?.position, { required: true, max: 40, list: 'positions' })}
     ${select('role', '권한', Object.entries(roles), person?.role || 'staff')}${select('active', '계정 상태', [['1', '사용 중'], ['0', '사용 중지']], person?.active ?? 1)}
     ${field('hired', '입사일', person?.hired, { type: 'date' })}${field('annual', '기본 연차 일수', person ? person.annual_units / 2 : 15, { type: 'number', min: 0, step: 0.5, required: true })}
-    ${when(!self, '<label>' + (person ? '새 비밀번호 (선택)' : '첫 비밀번호') + '<input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="128" placeholder="10자 이상" ' + (person ? '' : 'required') + '></label>')}</div>
-    <p class="muted">첫 비밀번호는 직원이 처음 로그인할 때 바꾸게 됩니다.</p>`, async (data) => {
-    await api('/admin/users' + (person ? '/' + person.id : ''), person ? 'PUT' : 'POST', { ...data, active: data.active === '1' });
+    </div>${person ? when(!self, check('reset', '첫 비밀번호 새로 만들기', false, '비밀번호를 잊었을 때 고르세요. 지금 비밀번호는 바로 쓸 수 없게 됩니다.')) : '<p class="muted">첫 비밀번호는 자동으로 만들어 저장한 뒤 한 번만 보여 줍니다.</p>'}`, async (data) => {
+    const saved = await api('/admin/users' + (person ? '/' + person.id : ''), person ? 'PUT' : 'POST', { ...data, active: data.active === '1', reset: data.reset === '1' });
     notify('직원 계정을 저장했습니다.');
     if (self) reload(); else refresh();
+    if (saved.first_password) setTimeout(() => showPasswords([{ ...saved, password: saved.first_password }]), 300);
   });
 }
 
@@ -30,7 +36,7 @@ const pages = {
       '<strong>' + esc(person.name) + '</strong><small class="table-sub">' + esc(person.username) + '</small>', esc(person.department + ' · ' + person.position), roles[person.role], day(person.hired) || '—',
       (person.active ? '사용 중' : '사용 중지') + when(person.active && person.must_change, '<small class="table-sub">첫 로그인 전</small>'), '<button class="button" type="button" data-person="' + person.id + '">수정</button>' + when(person.waiting, ' <button class="text-button" type="button" data-transfer="' + person.id + '">결재 넘기기 (' + person.waiting + ')</button>')
     ]), '<div class="heading-actions"><button class="button" id="person-import" type="button">엑셀에서 붙여 넣기</button><button class="button primary" id="person-add" type="button">직원 추가</button></div>') +
-      '<div class="notice"><b>권한 안내</b><br>회계 담당은 예산·원장을, 인사 담당은 휴가대장과 인사 문서를, 문서 담당은 접수·직인·발송을 관리합니다. 관리자는 인사 문서 본문을 자동으로 볼 수 없습니다.</div>';
+      '<div class="notice"><b>권한 안내</b><br>회계 담당은 예산·원장을, 인사 담당은 휴가대장과 인사 문서를, 문서 담당은 접수·직인·발송을 관리합니다. 인사 문서는 관리자에게도 보이지 않습니다. 다만 백업 파일에는 모든 문서가 들어 있으니, 관리자 권한은 꼭 필요한 사람에게만 주세요. 백업·권한 변경·결재 넘기기는 운영 기록에 남습니다.</div>';
     click(content, '#person-add', () => employeeDialog(null, people));
     click(content, '[data-person]', (button) => employeeDialog(people.find((person) => person.id === Number(button.dataset.person)), people));
     click(content, '[data-transfer]', (button) => {
@@ -43,28 +49,29 @@ const pages = {
       });
     });
     click(content, '#person-import', () => ask('직원 한꺼번에 등록', '등록', `<p class="muted">엑셀에서 <b>아이디, 이름, 부서, 직위, 권한(선택), 입사일(선택)</b> 순서로 복사해 붙여 넣으세요. 제목 줄은 빼 주세요. 권한은 직원·회계 담당·인사 담당·문서 담당·관리자 중 하나입니다.</p>
-      <label>붙여 넣을 내용<textarea name="rows" rows="8" required placeholder="hong01&#9;홍길동&#9;지역조직팀&#9;사회복지사&#9;직원&#9;2024-03-01"></textarea></label><label>공통 첫 비밀번호<input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="128" required placeholder="10자 이상, 첫 로그인 때 각자 변경"></label>`, async (data) => {
+      <label>붙여 넣을 내용<textarea name="rows" rows="8" required placeholder="hong01&#9;홍길동&#9;지역조직팀&#9;사회복지사&#9;직원&#9;2024-03-01"></textarea></label><p class="muted">첫 비밀번호는 사람마다 다르게 만들어, 등록한 뒤 한 번만 보여 줍니다.</p>`, async (data) => {
       const rows = parseRows(data.rows).map(([username, name, department, position, role, hired]) => ({ username, name, department, position, role, hired: (hired || '').replace(/[./]/g, '-').replace(/-$/, '') }));
-      const { count } = await api('/admin/users/import', 'POST', { rows, password: data.password });
+      const { count, made } = await api('/admin/users/import', 'POST', { rows });
       notify(count + '명을 등록했습니다.');
       refresh();
+      setTimeout(() => showPasswords(made), 300);
     }));
   },
 
   async rules(content, route) {
     const [people, rules, delegations] = await Promise.all([api('/people'), api('/rules'), api('/admin/delegations')]);
     const key = formEntries().some(([id]) => id === route.query.form) ? route.query.form : 'memo';
-    const rule = rules[key] || { steps: [], instruction: '' };
+    const rule = rules[key] || { steps: [], instruction: '', final: '' };
     content.innerHTML += panel('양식별 기본 결재선', `<form class="panel-fields admin-form">${formSelect(key, 'rule-form')}
       <div class="labelled"><label for="rule-instruction">기본 본문</label><textarea id="rule-instruction" name="instruction" rows="5" maxlength="30000">${esc(rule.instruction)}</textarea></div>
-      <div><h3>기본 결재선</h3><p class="muted">새 기안에서 이 순서로 불러옵니다. 기안자가 들어 있으면 자동으로 빠집니다.</p><div id="rule-line"></div></div>${err}<div><button class="button primary" type="submit">저장</button></div></form>`) +
+      <div><h3>기본 결재선</h3><p class="muted">새 기안에서 이 순서로 불러옵니다. 기안자가 들어 있으면 자동으로 빠집니다.</p><div id="rule-line"></div></div>${field('final', '마지막 결재자 직위 (이 양식만 다르게 할 때)', rule.final, { max: 40, list: 'positions', placeholder: '비우면 기관·결재 설정을 따름' })}${err}<div><button class="button primary" type="submit">저장</button></div></form>`) +
       panel('위임전결 규정', `<form class="panel-fields admin-form" id="delegation"><p class="muted">여기에 적은 직위의 결재자는 <b>전결</b> 버튼으로 결재를 끝낼 수 있습니다. 금액 칸이 있는 양식은 한도까지만 전결됩니다. 0이면 한도가 없습니다.</p>
         <datalist id="positions">${[...new Set(people.map((row) => row.position))].map((name) => '<option value="' + esc(name) + '">').join('')}</datalist>
         <div class="field-grid">${formSelect(key)}${field('position', '전결권자 직위', '', { required: true, max: 40, list: 'positions', placeholder: '예: 부장' })}${field('max_amount', '전결 한도 (원, 0은 제한 없음)', 0, { type: 'number', min: 0, required: true })}</div>${err}<div><button class="button primary" type="submit">규정 추가·변경</button></div></form>` +
         table(delegations, ['양식', '전결권자', '한도', ''], (row) => [esc(formName(row.form)), esc(row.position), row.max_amount ? money(row.max_amount) + ' 이하' : '제한 없음', `<button type="button" class="text-button" data-delegation="${row.id}">삭제</button>`], '등록된 전결 규정이 없습니다. 모든 문서가 결재선 끝까지 올라갑니다.'));
     content.querySelector('#rule-form').addEventListener('change', (event) => { location.hash = '#admin/rules?form=' + event.target.value; });
     const picker = linePicker(content.querySelector('#rule-line'), people, rule.steps);
-    actionForm(content.querySelector('form'), async ({ instruction }) => { await api('/rules', 'POST', { form: key, instruction, steps: picker.get() }); notify('기본 결재선을 저장했습니다.'); });
+    actionForm(content.querySelector('form'), async ({ instruction, final }) => { await api('/rules', 'POST', { form: key, instruction, final, steps: picker.get() }); notify('기본 결재선을 저장했습니다.'); });
     actionForm(content.querySelector('#delegation'), async (data) => { await api('/admin/delegations', 'POST', data); notify('전결 규정을 저장했습니다.'); refresh(); });
     click(content, '[data-delegation]', async (button) => { await api('/admin/delegations/' + button.dataset.delegation, 'DELETE'); refresh(); });
   },
@@ -107,7 +114,8 @@ const pages = {
       ${field('phone', '전화', info.phone, { max: 40 })}${field('fax', '팩스', info.fax, { max: 40 })}${field('email', '이메일', info.email, { max: 100 })}${field('homepage', '홈페이지', info.homepage, { max: 100 })}</div>${err}<div><button class="button primary" type="submit">저장</button></div></form>`) +
       panel('직인', `<div class="panel-fields"><div class="sign-now">${seal ? `<img src="/api/images/${seal.id}" alt="등록한 직인">` : '<span class="muted">등록한 직인이 없습니다.</span>'}<p class="muted">결재가 끝난 시행문에 관리자나 문서 담당이 찍습니다. 새로 올려도 이미 찍은 문서는 바뀌지 않습니다.</p></div><label>직인 그림 올리기<input type="file" id="seal-file" accept="image/png,image/jpeg,image/webp"></label></div>`) +
       panel('결재 설정', `<form class="panel-fields" id="options"><div class="field-grid">${select('numbering', '문서번호 방식', [['category', '업무 구분별 (회계-2026-0001)'], ['org', '기관 약칭 (약칭 2026-001)'], ['department', '부서별 (지역조직팀-2026-0001)']], options.numbering)}${field('shortName', '기관 약칭 (기관 약칭 방식일 때)', options.shortName, { max: 20 })}
-        ${select('numberAt', '번호를 붙이는 때', [['final', '결재가 끝날 때 (권장)'], ['submit', '상신할 때']], options.numberAt)}</div>
+        ${select('numberAt', '번호를 붙이는 때', [['final', '결재가 끝날 때 (권장)'], ['submit', '상신할 때']], options.numberAt)}${field('finalPosition', '마지막 결재자 직위', options.finalPosition, { max: 40, placeholder: '예: 관장' })}</div>
+        <p class="muted">마지막 결재자 직위를 적으면, 결재선이 그 직위나 위임전결 규정에 있는 직위로 끝나야 상신할 수 있습니다. 비워 두면 기안자가 정한 결재선 그대로 끝납니다.</p>
         ${check('approvalPassword', '결재할 때 비밀번호 다시 확인', options.approvalPassword, '자리를 비운 사이 다른 사람이 결재하는 일을 막습니다.')}
         ${check('archive', '결재가 끝난 문서를 보관 PC에 PDF로 저장', options.archive, '첨부파일도 함께 저장합니다. 프로그램 없이도 열어 볼 수 있습니다.')}
         ${check('archiveHr', '인사 문서도 PDF로 저장', options.archiveHr, '보관 PC를 쓰는 사람은 이 폴더를 열어 볼 수 있으니, 접근을 제한한 PC에서만 켜세요.')}${err}<div><button class="button primary" type="submit">저장</button></div></form>`);

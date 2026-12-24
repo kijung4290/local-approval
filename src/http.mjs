@@ -49,9 +49,9 @@ export async function createWeb({ store, port, publicFolder, tls = null, demo = 
     return Buffer.concat(chunks);
   }
 
-  async function input(req) {
+  async function input(req, limit = 2 * 1024 * 1024) {
     if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) throw new Problem('요청 형식을 확인해 주세요.', 415);
-    const bytes = await body(req, 2 * 1024 * 1024);
+    const bytes = await body(req, limit);
     let data;
     try { data = JSON.parse(bytes.toString('utf8')); } catch { throw new Problem('입력값을 읽을 수 없습니다.'); }
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Problem('입력값을 확인해 주세요.');
@@ -69,16 +69,18 @@ export async function createWeb({ store, port, publicFolder, tls = null, demo = 
     const data = Buffer.from(file.data);
     const mime = preview ? sniffPreview(data) : null;
     if (preview && !mime) throw new Problem('미리 볼 수 없는 파일입니다. 내려받아 확인해 주세요.', 415);
-    res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; object-src 'self'; frame-ancestors 'self'");
+    // PDF는 크롬 내장 뷰어가 따로 가둬서 열므로, 뷰어까지 막는 정책은 걸지 않는다. 미리보기는 PDF와 그림만 허용한다.
+    res.setHeader('Content-Security-Policy', (mime === 'application/pdf' ? '' : "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; ") + "frame-ancestors 'self'");
     res.writeHead(200, { 'Content-Type': mime || 'application/octet-stream', 'Content-Length': data.length, 'Content-Disposition': mime ? 'inline' : attachmentName(file.filename) });
     res.end(data);
   }
 
-  // 같은 PC나 같은 아이디로 틀린 비밀번호가 이어지면 1분 동안 막는다.
+  // 같은 PC에서 틀린 비밀번호가 이어지면 1분 동안 막는다. 아이디만으로 막으면 남의 계정을 일부러 잠글 수 있어, 주소와 함께 센다.
   const failures = new Map();
   function login(req, credentials) {
     const address = req.socket.remoteAddress;
-    const keys = [['주소 ' + address, 10], ['아이디 ' + String(credentials.username || '').trim().toLowerCase().slice(0, 40), 20]];
+    const username = String(credentials.username || '').trim().toLowerCase().slice(0, 40);
+    const keys = [[address, 30], [address + ' ' + username, 10]];
     const states = keys.map(([key, max]) => {
       const before = failures.get(key);
       return { key, max, state: before?.until > Date.now() ? before : { count: 0, until: Date.now() + 60000 } };
@@ -86,12 +88,14 @@ export async function createWeb({ store, port, publicFolder, tls = null, demo = 
     if (states.some(({ max, state }) => state.count >= max)) throw new Problem('로그인 시도가 많습니다. 1분 뒤 다시 시도해 주세요.', 429);
     try {
       const actor = store.login(credentials.username, credentials.password);
-      states.forEach(({ key }) => failures.delete(key));
+      // 자기 계정으로 한 번 로그인해 주소별 횟수를 지우는 우회를 막으려고, 이 아이디의 횟수만 지운다.
+      failures.delete(address + ' ' + username);
       store.event(actor, '로그인', address.replace('::ffff:', ''));
       return actor;
     } catch (error) {
       if (failures.size > 2000) failures.clear();
       states.forEach(({ key, state }) => failures.set(key, { ...state, count: state.count + 1 }));
+      store.event(null, '로그인 실패', username + ' · ' + address.replace('::ffff:', ''));
       throw error;
     }
   }
@@ -206,11 +210,11 @@ export async function createWeb({ store, port, publicFolder, tls = null, demo = 
     if (key === 'POST /api/setup') {
       // 첫 관리자는 보관 PC 앞에 있는 사람만 만들 수 있다.
       if (!isLoopback(req.socket.remoteAddress)) throw new Problem('첫 관리자는 보관 PC에서 등록해 주세요.', 403);
-      const admin = store.setup(await input(req));
+      const admin = store.setup(await input(req, 8192));
       return send(res, 200, sessionInfo(admin), { 'Set-Cookie': sessionCookie(store.issueSession(admin)) });
     }
     if (key === 'POST /api/login') {
-      const loggedIn = login(req, await input(req));
+      const loggedIn = login(req, await input(req, 8192));
       return send(res, 200, sessionInfo(loggedIn), { 'Set-Cookie': sessionCookie(store.issueSession(loggedIn)) });
     }
     if (!actor) throw new Problem('로그인해 주세요.', 401);
@@ -257,6 +261,8 @@ export async function createWeb({ store, port, publicFolder, tls = null, demo = 
     }
     return undefined;
   });
+  // 로그인하지 않은 연결이 자리를 차지하고 버티지 못하게 한다.
+  Object.assign(server, { maxConnections: 500, headersTimeout: 15000, requestTimeout: 180000 });
   return {
     server,
     // 자동 업데이트가 사용 중에 다시 시작하지 않도록 접속 중인 화면 수를 알려 준다.

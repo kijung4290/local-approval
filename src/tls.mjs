@@ -50,5 +50,7 @@ export function ensureCertificate(folder) {
     writeFileSync(file, JSON.stringify(pair), { mode: 0o600 });
   }
   const print = fingerprint(new X509Certificate(pair.cert).raw);
-  return { ...pair, fingerprint: print, code: pairingCode(print) };
+  // 브라우저의 인증서 창에 나오는 것과 같은 모양의 지문
+  const hex = Buffer.from(print, 'base64').toString('hex').toUpperCase().match(/../g).join(':');
+  return { ...pair, fingerprint: print, code: pairingCode(print), hex };
 }

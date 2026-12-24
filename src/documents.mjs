@@ -1,6 +1,6 @@
 import { accesses, categories, disclosures, retentions, stepKinds } from '../public/catalog.js';
 import { cleanModel, plain } from '../public/rich.js';
-import { Problem, date, halfUnits, integer, now, parse, pick, sha256, text, today, yearNow } from './util.mjs';
+import { Problem, cleanFileName, date, halfUnits, integer, now, parse, pick, sha256, text, today, yearNow } from './util.mjs';
 
 export const fileLimit = { bytes: 30 * 1024 * 1024, count: 10 };
 const editable = new Set(['draft', 'rejected', 'recalled']);
@@ -194,7 +194,10 @@ export function documents(ctx) {
         if (target.category === 'hr' && target.author_id !== actor.id) throw new Problem('다른 직원의 인사 문서는 연결할 수 없습니다.', 403);
       }
       run('DELETE FROM links WHERE document_id = ?', id);
-      links.forEach((link) => run('INSERT INTO links VALUES(?, ?)', id, link));
+      links.forEach((link) => {
+        run('INSERT INTO links VALUES(?, ?)', id, link);
+        if (!before.has(link)) event(actor, '다른 문서에 연결', title, link);
+      });
       event(actor, old ? '문서 수정' : '임시저장', '', id);
       return { id, updated: stamp };
     });
@@ -203,7 +206,10 @@ export function documents(ctx) {
   const stepsOf = (id) => all(`SELECT seq, stage, user_id AS id, kind, name, department, job, decision, comment, acted, delegated, actor_id, actor_name, actor_job, sign_id, confirmed
     FROM steps WHERE document_id = ? ORDER BY seq`, id);
   const filesOf = (id) => all('SELECT id, filename, length(data) AS bytes FROM attachments WHERE document_id = ? AND id NOT IN (SELECT attachment_id FROM removed_files) ORDER BY id', id);
-  const linkedVisible = (id, via, actor) => Boolean(via && get('SELECT 1 FROM links WHERE document_id = ? AND linked_id = ?', via, id) && canView(actor, via));
+  // 관련 문서는 그 문서를 결재하는 사람이 근거를 확인하도록 여는 것이다. 참조자나 같은 부서 사람에게까지 열리지는 않는다.
+  const linkedVisible = (id, via, actor) => Boolean(via && get('SELECT 1 FROM links WHERE document_id = ? AND linked_id = ?', via, id) && canView(actor, via) &&
+    get(`SELECT 1 AS ok${from} WHERE d.id = $id AND (EXISTS(SELECT 1 FROM steps s WHERE s.document_id = d.id AND (s.user_id = $user OR s.actor_id = $user)) OR (d.status = 'pending' AND ${myTurn}))`,
+      { $id: via, $user: actor.id, $today: today() }));
 
   // 지금 이 사람이 처리할 결재 칸. 내 칸이 먼저이고, 없으면 대결로 맡은 칸을 준다.
   function turnOf(actor, doc, steps) {
@@ -232,7 +238,8 @@ export function documents(ctx) {
       formName: formOf(doc.form)?.name || doc.form, formFields: formOf(doc.form)?.fields || [],
       readers: all('SELECT u.id, u.name, u.department, r.kind, r.read_at FROM readers r JOIN users u ON u.id = r.user_id WHERE r.document_id = ? ORDER BY r.kind DESC, u.name', id),
       dispatch: get('SELECT seal_id, sealed, sealed_by, sent, method, note, sent_by FROM dispatches WHERE document_id = ?', id) || null,
-      links: all(`SELECT d.id, d.number, d.title, d.form FROM links l JOIN documents d ON d.id = l.linked_id WHERE l.document_id = ? ORDER BY d.id`, id),
+      links: all(`SELECT d.id, d.number, d.title, d.form FROM links l JOIN documents d ON d.id = l.linked_id WHERE l.document_id = ? ORDER BY d.id`, id)
+        .map((link) => canView(actor, link.id) || linkedVisible(link.id, id, actor) ? { ...link, open: true } : { ...link, title: '열람 권한이 없는 문서', open: false }),
       via: direct ? null : via,
       ...(direct ? {
         comments: all('SELECT c.id, c.body, c.created, u.name, u.id AS user_id FROM comments c JOIN users u ON u.id = c.user_id WHERE c.document_id = ? ORDER BY c.id', id),
@@ -339,6 +346,7 @@ export function documents(ctx) {
       if (!line.some((step) => step.kind === 'approve')) throw new Problem('결재자를 한 명 이상 지정해 주세요.');
       if (line.at(-1).kind !== 'approve') throw new Problem('결재선의 마지막은 협조가 아닌 결재여야 합니다.');
       ctx.activeIds(line.map((step) => step.id), '결재선', 15);
+      ctx.checkFinal(doc.form, ctx.user(line.at(-1).id).position, fields.amount ?? NaN);
       const readers = ctx.activeIds(all('SELECT user_id FROM readers WHERE document_id = ?', id).map((row) => row.user_id), '참조자', 100);
       ctx.checkPosting(doc, fields);
       const number = doc.number || (doc.form === 'incoming' || ctx.options().numberAt === 'submit' ? issueNumber(doc, actor) : null);
@@ -517,6 +525,8 @@ export function documents(ctx) {
       const person = ctx.user(integer(input.user_id, '새 결재자'));
       const reason = text(input.reason, '변경 사유', 300);
       if (!person?.active) throw new Problem('사용 중인 직원을 선택해 주세요.');
+      // 인사 문서의 결재 칸을 관리자 자신에게 옮겨 내용을 보는 일을 막는다.
+      if (doc.category === 'hr' && person.id === actor.id) throw new Problem('인사 문서의 결재는 관리자 본인에게 넘길 수 없습니다. 다른 직원을 선택해 주세요.', 403);
       if (person.id === doc.author_id || get('SELECT 1 FROM steps WHERE document_id = ? AND user_id = ?', id, person.id)) throw new Problem('기안자나 이미 결재선에 있는 직원은 선택할 수 없습니다.');
       run('DELETE FROM readers WHERE document_id = ? AND user_id = ?', id, person.id);
       run('UPDATE steps SET user_id = ?, name = ?, department = ?, job = ? WHERE document_id = ? AND seq = ?', person.id, person.name, person.department, person.position, id, step.seq);
@@ -538,7 +548,7 @@ export function documents(ctx) {
       let moved = 0;
       let skipped = 0;
       for (const row of waitingSteps(from.id)) {
-        if (row.author_id === to.id || get('SELECT 1 FROM steps WHERE document_id = ? AND user_id = ?', row.id, to.id)) { skipped += 1; continue; }
+        if (row.author_id === to.id || (row.category === 'hr' && to.id === actor.id) || get('SELECT 1 FROM steps WHERE document_id = ? AND user_id = ?', row.id, to.id)) { skipped += 1; continue; }
         reassign(actor, row.id, { seq: row.seq, user_id: to.id, reason });
         moved += 1;
       }
@@ -550,7 +560,7 @@ export function documents(ctx) {
   function addAttachment(actor, id, filename, bytes) {
     return atomic(() => {
       validateEdit(id, actor);
-      filename = text(filename.replace(/[\\/:*?"<>|\x00-\x1f\x7f]/g, '_'), '파일명', 180);
+      filename = text(cleanFileName(filename), '파일명', 180);
       if (!bytes.length || bytes.length > fileLimit.bytes) throw new Problem('첨부파일은 1바이트 이상 30MB 이하여야 합니다.');
       if (filesOf(id).length >= fileLimit.count) throw new Problem('첨부파일은 최대 ' + fileLimit.count + '개까지 등록할 수 있습니다.');
       const file = run('INSERT INTO attachments(document_id, filename, data) VALUES(?, ?, ?)', id, filename, bytes);

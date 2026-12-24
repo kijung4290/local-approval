@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { roles, stepKinds } from '../public/catalog.js';
-import { Problem, date, halfUnits, integer, now, parse, passwordHash, passwordMatches, pick, sha256, sniffImage, text, today } from './util.mjs';
+import { Problem, date, halfUnits, integer, now, parse, passwordHash, passwordMatches, pick, randomPassword, sha256, sniffImage, text, today } from './util.mjs';
 
 const publicUser = 'id, username, name, department, position, role, active, hired, annual_units, must_change, sign_id';
 const sessionHours = 10;
+const firstDays = 14;
 
 export function people(ctx) {
   const { get, all, run, atomic, event, rights } = ctx;
@@ -28,21 +29,23 @@ export function people(ctx) {
         WHERE d.status = 'pending' AND s.user_id = ? AND s.decision IS NULL LIMIT 1`, id)) {
       throw new Problem('이 직원에게 배정된 진행 중 결재가 있습니다. 먼저 [결재 넘기기]로 다른 직원에게 넘겨 주세요.', 409);
     }
-    const hash = !id || input.password ? passwordHash(input.password) : null;
-    // 관리자가 정해 준 비밀번호는 본인이 처음 로그인할 때 바꾸게 한다.
+    // 새 직원의 첫 비밀번호는 사람마다 다르게 만들어 한 번만 보여 준다. 본인이 처음 로그인할 때 바꾸고, 14일이 지나면 쓸 수 없다.
+    const first = actor && (id ? input.reset === true && id !== actor.id : !input.password) ? randomPassword() : '';
+    const hash = first || !id || input.password ? passwordHash(first || input.password) : null;
     const mustChange = hash && actor && actor.id !== id ? 1 : null;
+    const until = mustChange ? new Date(Date.parse(today()) + firstDays * 86400000).toISOString().slice(0, 10) : null;
     if (id) {
       run(`UPDATE users SET username = ?, name = ?, department = ?, position = ?, role = ?, hired = ?, annual_units = ?, active = ?,
-        password = COALESCE(?, password), must_change = COALESCE(?, must_change) WHERE id = ?`,
-      username, name, department, position, role, hired, units, active, hash, mustChange, id);
+        password = COALESCE(?, password), must_change = COALESCE(?, must_change), first_until = COALESCE(?, first_until) WHERE id = ?`,
+      username, name, department, position, role, hired, units, active, hash, mustChange, until, id);
       if (hash || !active || previous.role !== role) run('DELETE FROM sessions WHERE user_id = ?', id);
       if (!active) run('UPDATE absences SET canceled = ? WHERE deputy_id = ? AND canceled IS NULL AND end >= ?', now(), id, today());
     } else {
-      id = Number(run('INSERT INTO users(username, password, name, department, position, role, hired, annual_units, active, must_change) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        username, hash, name, department, position, role, hired, units, active, mustChange ?? 0).lastInsertRowid);
+      id = Number(run('INSERT INTO users(username, password, name, department, position, role, hired, annual_units, active, must_change, first_until) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        username, hash, name, department, position, role, hired, units, active, mustChange ?? 0, until ?? '').lastInsertRowid);
     }
-    event(actor, previous ? '직원 계정 변경' : '직원 계정 등록', name + ' (' + username + ')');
-    return user(id);
+    event(actor, previous ? '직원 계정 변경' : '직원 계정 등록', name + ' (' + username + ')' + (previous && hash ? ' · 비밀번호 새로 만듦' : ''));
+    return first ? { ...user(id), first_password: first } : user(id);
   }
 
   function setup(input) {
@@ -61,22 +64,24 @@ export function people(ctx) {
     if (!Array.isArray(input.rows) || !input.rows.length || input.rows.length > 300) throw new Problem('등록할 직원을 1~300명 입력해 주세요.');
     const byLabel = Object.fromEntries(Object.entries(roles).map(([key, label]) => [label, key]));
     return atomic(() => {
-      input.rows.forEach((row, index) => {
+      const made = input.rows.map((row, index) => {
         try {
-          setUser(actor, { ...row, role: byLabel[row.role] || row.role || 'staff', annual: row.annual || 15, hired: row.hired || '', password: input.password });
+          const { name, username, department, first_password: password } = setUser(actor, { ...row, role: byLabel[row.role] || row.role || 'staff', annual: row.annual || 15, hired: row.hired || '', password: undefined });
+          return { name, username, department, password };
         } catch (error) {
           if (error instanceof Problem) throw new Problem(index + 1 + '번째 줄: ' + error.message, error.status);
           throw error;
         }
       });
-      return { count: input.rows.length };
+      return { count: made.length, made };
     });
   }
 
   function login(username, password) {
     username = text(username, '아이디', 40);
-    const account = get('SELECT id, password, active FROM users WHERE username = ?', username);
+    const account = get('SELECT id, password, active, must_change, first_until FROM users WHERE username = ?', username);
     if (!passwordMatches(password, account?.password) || !account?.active) throw new Problem('아이디 또는 비밀번호를 확인해 주세요.', 401);
+    if (account.must_change && account.first_until && account.first_until < today()) throw new Problem('첫 비밀번호를 쓸 수 있는 기간이 지났습니다. 관리자에게 새로 만들어 달라고 요청해 주세요.', 403);
     return user(account.id);
   }
 
@@ -100,7 +105,7 @@ export function people(ctx) {
     return atomic(() => {
       if (!checkPassword(actor, input.current)) throw new Problem('현재 비밀번호를 확인해 주세요.');
       if (input.current === input.password) throw new Problem('지금과 다른 비밀번호를 입력해 주세요.');
-      run('UPDATE users SET password = ?, must_change = 0 WHERE id = ?', passwordHash(input.password), actor.id);
+      run("UPDATE users SET password = ?, must_change = 0, first_until = '' WHERE id = ?", passwordHash(input.password), actor.id);
       run('DELETE FROM sessions WHERE user_id = ?', actor.id);
       event(actor, '비밀번호 변경');
       return issueSession(actor);
@@ -158,6 +163,8 @@ export function people(ctx) {
     if (end < today() && !documentId) throw new Problem('이미 지난 기간입니다.');
     const deputy = user(integer(input.deputy_id, '대결자'));
     if (!deputy?.active || deputy.id === owner) throw new Problem('본인이 아닌 사용 중인 직원을 대결자로 지정해 주세요.');
+    // 남의 결재 권한을 스스로 가져가는 일을 막는다. 휴가·출장 문서로 등록되는 경우는 당사자가 직접 적은 것이다.
+    if (owner !== actor.id && !documentId && deputy.id === actor.id) throw new Problem('다른 직원의 부재에 자신을 대결자로 등록할 수 없습니다. 당사자나 다른 관리자가 등록해 주세요.', 403);
     const reason = text(input.reason, '사유', 100, false);
     return atomic(() => {
       if (get('SELECT 1 FROM absences WHERE user_id = ? AND canceled IS NULL AND start <= ? AND end >= ?', owner, end, start)) {
@@ -167,6 +174,7 @@ export function people(ctx) {
       run('INSERT INTO absences(user_id, start, end, deputy_id, reason, document_id, created) VALUES(?, ?, ?, ?, ?, ?, ?)', owner, start, end, deputy.id, reason, documentId, now());
       event(actor, '부재·대결자 등록', person.name + ' ' + start + '~' + end + ' → ' + deputy.name);
       ctx.notify([deputy.id], null, 'absence', person.name + ' 님의 ' + start + '~' + end + ' 대결자로 지정되었습니다.');
+      if (owner !== actor.id) ctx.notify([owner], null, 'absence', '내 부재 기간 ' + start + '~' + end + '의 결재를 ' + deputy.name + ' 님이 대신합니다.');
       return { ok: true };
     });
   }
@@ -178,6 +186,7 @@ export function people(ctx) {
       if (row.user_id !== actor.id) rights(actor, ['admin', 'hr']);
       run('UPDATE absences SET canceled = ? WHERE id = ?', now(), id);
       event(actor, '부재·대결자 해제', row.name + ' ' + row.start + '~' + row.end);
+      ctx.notify([row.user_id, row.deputy_id].filter((person) => person !== actor.id), null, 'absence', row.name + ' 님의 ' + row.start + '~' + row.end + ' 대결 지정이 해제되었습니다.');
       return { ok: true };
     });
   }

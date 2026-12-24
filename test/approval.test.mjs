@@ -78,6 +78,7 @@ test('부재 중에는 대결자가 처리하고, 돌아온 결재자가 사후 
   assert.throws(() => store.getDocument(other, doc.id), { status: 404 });
   store.addAbsence(manager, { start: today(), end: today(), deputy_id: other.id, reason: '출장' });
   assert.throws(() => store.addAbsence(manager, { start: today(), end: today(), deputy_id: hr.id }), { status: 409 });
+  assert.throws(() => store.addAbsence(hr, { user_id: director.id, start: today(), end: today(), deputy_id: hr.id }), { status: 403 }, '남의 결재를 스스로 가져갈 수 없다');
   assert.throws(() => store.addAbsence(staff, { user_id: manager.id, start: today(), end: today(), deputy_id: hr.id }), { status: 403 });
   assert.equal(store.dashboard(other).counts.inbox, 1);
   assert.equal(store.getDocument(other, doc.id).turn.proxyFor, '부장 부장');
@@ -159,6 +160,11 @@ test('열람 범위와 관련 문서 연결', (t) => {
   assert.throws(() => store.getDocument(director, shared.id), { status: 404 });
   assert.equal(store.getDocument(director, shared.id, linked.id).canDecide, undefined);
   assert.throws(() => store.getDocument(outsider, shared.id, linked.id), { status: 404 });
+  // 참조자는 연결된 문서의 제목도 볼 수 없다.
+  const copied = send(store, peer, 'memo', {}, line(director), { links: [shared.id], readers: [outsider.id] });
+  assert.throws(() => store.getDocument(outsider, shared.id, copied.id), { status: 404 });
+  assert.deepEqual(store.getDocument(outsider, copied.id).links.map((link) => [link.open, link.title]), [[false, '열람 권한이 없는 문서']]);
+  assert.equal(store.getDocument(staff, shared.id).events[0].action, '다른 문서에 연결');
   assert.throws(() => draft(store, hr, 'memo', {}, line(director), { links: [leave.id] }), { status: 403 });
 });
 
@@ -206,6 +212,7 @@ test('남은 결재를 한꺼번에 넘기고, 인사 문서 공람은 기안자
   const first = send(store, staff, 'memo', {}, line(manager, director));
   const second = send(store, staff, 'leave', { kind: '병가', start: today(), end: today(), days: 1 }, line(manager, hr));
   const third = send(store, staff, 'memo', {}, line(other, manager));
+  assert.throws(() => store.reassign(admin, second.id, { seq: 1, user_id: admin.id, reason: '열람' }), { status: 403 });
   assert.equal(store.adminUsers(admin).find((row) => row.id === manager.id).waiting, 3);
   assert.throws(() => store.transferSteps(staff, { from: manager.id, to: other.id, reason: '퇴직' }), { status: 403 });
   assert.throws(() => store.transferSteps(admin, { from: manager.id, to: manager.id, reason: '퇴직' }), { status: 400 });
@@ -218,4 +225,16 @@ test('남은 결재를 한꺼번에 넘기고, 인사 문서 공람은 기안자
   act(store, hr, second);
   assert.throws(() => store.circulate(other, second.id, { users: [director.id] }), { status: 403 });
   assert.equal(store.circulate(hr, second.id, { users: [director.id] }).readers.length, 1);
+});
+
+test('마지막 결재자의 직위를 정해 두면 동료끼리 결재를 끝낼 수 없다', (t) => {
+  const { store, admin, staff, other, manager, director } = office(t);
+  store.saveOptions(admin, { numbering: 'category', numberAt: 'final', finalPosition: '관장' });
+  assert.throws(() => send(store, staff, 'memo', {}, line(other)), /마지막 결재자는 관장/);
+  assert.throws(() => send(store, staff, 'memo', {}, line(manager)), /마지막 결재자는 관장/);
+  assert.equal(send(store, staff, 'memo', {}, line(other, director)).status, 'pending');
+  store.saveDelegation(admin, { form: 'memo', position: '부장' });
+  assert.equal(act(store, manager, send(store, staff, 'memo', {}, line(manager))).steps[0].delegated, 1);
+  store.setRule(admin, { form: 'plan', instruction: '', final: '직원', steps: [] });
+  assert.equal(send(store, staff, 'plan', { project: '가', start: today(), end: today() }, line(other)).status, 'pending');
 });

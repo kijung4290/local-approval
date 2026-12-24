@@ -5,10 +5,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { categories } from '../public/catalog.js';
 import { esc, paperHtml } from '../public/paper.js';
+import { cleanFileName } from '../src/util.mjs';
 
 const publicFolder = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 // 윈도우에서 쓸 수 없는 글자와 끝의 점·공백을 없애고, 경로가 너무 길어지지 않게 자른다.
-export const safeName = (value, max = 60) => [...String(value).replace(/[\\/:*?"<>|\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim()].slice(0, max).join('').replace(/[. ]+$/, '') || '문서';
+export const safeName = (value, max = 60) => [...cleanFileName(value).replaceAll('_', ' ').replace(/\s+/g, ' ').trim()].slice(0, max).join('').replace(/[. ]+$/, '') || '문서';
 
 export function placeOf(doc) {
   const year = new Date(Date.parse(doc.approved) + 9 * 3600000).getUTCFullYear();

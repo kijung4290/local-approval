@@ -192,8 +192,12 @@ async function reconnect() {
   if (quitting || !win || win.isDestroyed()) return false;
   if (mode === 'host' || demo) { if (host) { await loadApp(); return true; } return false; }
   if (mode !== 'client') return false;
-  let found = await probe(target.address, target.port).catch(() => null);
-  if (found?.fingerprint !== target.fingerprint) found = (await findHosts(1500)).find((item) => item.fingerprint === target.fingerprint);
+  const same = async (address, port) => (await probe(address, port).catch(() => null))?.fingerprint === target.fingerprint;
+  let found = await same(target.address, target.port) ? target : null;
+  if (!found) {
+    // 찾기 응답은 누구나 흉내 낼 수 있으므로, 직접 연결해 인증서를 확인한 주소만 쓴다.
+    for (const item of (await findHosts(1500, true)).filter((entry) => entry.fingerprint === target.fingerprint).slice(0, 10)) if (await same(item.address, item.port)) { found = item; break; }
+  }
   if (!found) { retryTimer = setTimeout(reconnect, 10000); return false; }
   if (found.address !== target.address || found.port !== target.port) config.set({ host: { ...target, address: found.address, port: found.port } });
   await runClient(false);
@@ -298,7 +302,7 @@ function registerIpc() {
     const { mode, lan, folder, port, host: saved, extraBackup, keepAwake } = config.get();
     return { mode, demo, lan, port, folder: folder || join(userData, 'data'), saved, extraBackup, keepAwake, version: app.getVersion(), computer: hostname(), error: hostError, packaged: app.isPackaged,
       autoStart: app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin, update: updates?.state() || { phase: 'off' },
-      running: host ? { org: host.store.org(), addresses: host.addresses(), code: host.tls?.code || '', watching: host.web.watching(), needsSetup: host.store.needsSetup() } : null };
+      running: host ? { org: host.store.org(), addresses: host.addresses(), code: host.tls?.code || '', hex: host.tls?.hex || '', watching: host.web.watching(), needsSetup: host.store.needsSetup() } : null };
   });
   handle('find', async () => (await findHosts(2000)).map((item) => ({ ...item, code: pairingCode(item.fingerprint) })));
   handle('probe', (value) => { const { address, port } = target(value); return probe(address, port); });

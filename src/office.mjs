@@ -2,7 +2,7 @@ import { categories, customTypes, forms as builtin, retentions, sendMethods, ste
 import { Problem, date, integer, now, parse, pick, text, today, yearNow } from './util.mjs';
 
 const defaults = {
-  numbering: 'category', numberAt: 'final', shortName: '', approvalPassword: false, archive: true, archiveHr: false
+  numbering: 'category', numberAt: 'final', shortName: '', finalPosition: '', approvalPassword: false, archive: true, archiveHr: false
 };
 const infoFields = { postcode: 10, address: 150, phone: 40, fax: 40, email: 100, homepage: 100, signer: 80 };
 
@@ -85,6 +85,7 @@ export function office(ctx) {
         numbering: pick(input.numbering, ['category', 'org', 'department'], '문서번호 방식'),
         numberAt: pick(input.numberAt, ['final', 'submit'], '번호 부여 시점'),
         shortName: text(input.shortName, '기관 약칭', 20, input.numbering === 'org'),
+        finalPosition: text(input.finalPosition, '최종 결재자 직위', 40, false),
         approvalPassword: input.approvalPassword === true, archive: input.archive === true, archiveHr: input.archiveHr === true
       };
       putSetting('options', JSON.stringify(next));
@@ -123,6 +124,13 @@ export function office(ctx) {
     return Boolean(row) && (!row.max_amount || (Number.isFinite(amount) && amount <= row.max_amount));
   }
 
+  // 기안자가 동료끼리만 결재선을 짜서 끝내지 못하게, 마지막 결재자의 직위를 확인한다. 전결권자는 규정 한도 안에서 허용한다.
+  function checkFinal(form, position, amount) {
+    const needed = get('SELECT final FROM rules WHERE form = ?', form)?.final || options().finalPosition;
+    if (!needed || position === needed || mayDelegate(form, position, amount)) return;
+    throw new Problem('이 문서의 마지막 결재자는 ' + needed + '이거나 위임전결 규정에 있는 직위여야 합니다.');
+  }
+
   const listFolders = () => all(`SELECT f.id, f.year, f.name, f.active, (SELECT count(*) FROM documents WHERE folder_id = f.id) AS used FROM folders f ORDER BY f.year DESC, f.name`);
   function saveFolder(actor, input) {
     rights(actor, ['admin', 'clerk']);
@@ -139,7 +147,7 @@ export function office(ctx) {
   }
 
   function rules() {
-    return Object.fromEntries(all('SELECT * FROM rules').map((row) => [row.form, { instruction: row.instruction, steps: ctx.usableSteps(row.approvers) }]));
+    return Object.fromEntries(all('SELECT * FROM rules').map((row) => [row.form, { instruction: row.instruction, final: row.final, steps: ctx.usableSteps(row.approvers) }]));
   }
 
   function setRule(actor, input) {
@@ -148,8 +156,8 @@ export function office(ctx) {
       if (!Object.hasOwn(forms(), input.form)) throw new Problem('양식을 선택해 주세요.');
       const instruction = text(input.instruction, '기본 본문', 30000, false);
       const steps = ctx.cleanSteps(input.steps ?? input.approvers);
-      run('INSERT INTO rules VALUES(?, ?, ?) ON CONFLICT(form) DO UPDATE SET instruction = excluded.instruction, approvers = excluded.approvers',
-        input.form, instruction, JSON.stringify(steps));
+      run('INSERT INTO rules(form, instruction, approvers, final) VALUES(?, ?, ?, ?) ON CONFLICT(form) DO UPDATE SET instruction = excluded.instruction, approvers = excluded.approvers, final = excluded.final',
+        input.form, instruction, JSON.stringify(steps), text(input.final, '최종 결재자 직위', 40, false));
       event(actor, '결재 양식 변경', forms()[input.form].name);
       return { ok: true };
     });
@@ -188,7 +196,7 @@ export function office(ctx) {
   }
 
   return {
-    org, options, orgInfo, sealImage, forms, saveForm, hideForm, saveOffice, saveOptions, listDelegations, saveDelegation, removeDelegation, mayDelegate,
+    org, options, orgInfo, sealImage, forms, saveForm, hideForm, saveOffice, saveOptions, listDelegations, saveDelegation, removeDelegation, mayDelegate, checkFinal,
     listFolders, saveFolder, rules, setRule, sealDocument, sendDocument,
     catalog: () => ({ forms: forms(), folders: listFolders(), stepKinds, year: yearNow() }),
     audit(actor, page) {

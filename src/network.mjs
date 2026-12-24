@@ -47,7 +47,7 @@ export function cleanAnswer(data, address) {
   return { address, port: data.port, fingerprint: data.fingerprint, org: String(data.org || '').slice(0, 80), host: String(data.host || '').slice(0, 60) };
 }
 
-export function findHosts(wait = 1800) {
+export function findHosts(wait = 1800, everyAddress = false) {
   return new Promise((resolve) => {
     const found = new Map();
     const socket = createSocket('udp4');
@@ -58,7 +58,8 @@ export function findHosts(wait = 1800) {
       try {
         const host = cleanAnswer(JSON.parse(message.toString('utf8')), from.address);
         // 같은 PC가 여러 주소로 답하면 한 번만 보여 준다.
-        if (host && (!found.has(host.fingerprint) || isLoopback(found.get(host.fingerprint).address))) found.set(host.fingerprint, host);
+        const key = host && (everyAddress ? host.fingerprint + host.address + host.port : host.fingerprint);
+        if (host && found.size < 200 && (!found.has(key) || isLoopback(found.get(key).address))) found.set(key, host);
       } catch { /* 다른 프로그램의 신호는 무시한다. */ }
     });
     socket.bind(0, () => {

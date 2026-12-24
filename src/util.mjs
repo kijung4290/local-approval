@@ -47,6 +47,15 @@ export function pick(value, allowed, label) {
   return value;
 }
 
+// 사람마다 다른 첫 비밀번호. 헷갈리는 글자(0·o·1·l)는 빼고 만든다.
+export function randomPassword() {
+  const letters = 'abcdefghjkmnpqrstuvwxyz23456789';
+  return [...randomBytes(12)].map((byte) => letters[byte % letters.length]).join('').match(/.{4}/g).join('-');
+}
+
+// 글자 방향을 뒤집어 exe를 pdf처럼 보이게 하는 문자까지 함께 걷어 낸다.
+export const cleanFileName = (value) => String(value).replace(/[\\/:*?"<>|\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '_');
+
 export function passwordHash(password) {
   if (typeof password !== 'string' || password.length < 10 || password.length > 128) throw new Problem('비밀번호는 10자 이상 128자 이하로 입력해 주세요.');
   const salt = randomBytes(16).toString('hex');
