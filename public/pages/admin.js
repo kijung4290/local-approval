@@ -62,15 +62,19 @@ const pages = {
 
   async rules(content, route) {
     const [people, rules, delegations] = await Promise.all([api('/people'), api('/rules'), api('/admin/delegations')]);
-    const key = formEntries().some(([id]) => id === route.query.form) ? route.query.form : 'memo';
-    const rule = rules[key] || { steps: [], missing: [], instruction: '', final: '' };
+    const key = formEntries().some(([id]) => id === route.query.form) ? route.query.form : forms().memo.active === false ? formEntries()[0][0] : 'memo';
+    // PDF 양식에 따로 정한 것이 없으면 연결한 업무의 규칙이 그대로 적용된다. 그 사실을 화면에도 보여 준다.
+    const parent = rules[key] ? '' : forms()[key].base || '';
+    const rule = rules[key] || (rules[parent] && { ...rules[parent], instruction: '' }) || { steps: [], missing: [], instruction: '', final: '' };
+    // 이 업무의 전결 규정을 함께 쓰는 PDF 양식
+    const heirs = (id) => { const names = formEntries().filter(([, form]) => form.base === id).map(([, form]) => form.name); return names.length ? '<small class="table-sub">' + esc(names.join(', ')) + '에도 적용</small>' : ''; };
     content.innerHTML += panel('양식별 기본 결재선', `<form class="panel-fields admin-form">${formSelect(key, 'rule-form')}
       <div class="labelled"><label for="rule-instruction">기본 본문</label><textarea id="rule-instruction" name="instruction" rows="5" maxlength="30000">${esc(rule.instruction)}</textarea></div>
-      <div><h3>기본 결재선</h3><p class="muted">새 기안에서 이 순서로 불러옵니다. 기안자가 들어 있으면 자동으로 빠집니다.</p>${when(rule.missing.length, '<div class="notice rejected"><b>' + esc(rule.missing.join(', ')) + '</b> 님은 사용 중지되어 빠졌습니다. 새 결재자를 넣고 저장해 주세요.</div>')}<div id="rule-line"></div></div>${field('final', '마지막 결재자 직위 (이 양식만 다르게 할 때)', rule.final, { max: 40, list: 'positions', placeholder: '비우면 기관·결재 설정을 따름' })}${err}<div><button class="button primary" type="submit">저장</button></div></form>`) +
+      ${when(parent && rules[parent], '<div class="notice"><b>' + esc(formName(parent)) + '</b>의 결재선을 물려받고 있습니다. 여기서 저장하면 이 양식만의 결재선이 됩니다.</div>')}<div><h3>기본 결재선</h3><p class="muted">새 기안에서 이 순서로 불러옵니다. 기안자가 들어 있으면 자동으로 빠집니다.</p>${when(rule.missing.length, '<div class="notice rejected"><b>' + esc(rule.missing.join(', ')) + '</b> 님은 사용 중지되어 빠졌습니다. 새 결재자를 넣고 저장해 주세요.</div>')}<div id="rule-line"></div></div>${field('final', '마지막 결재자 직위 (이 양식만 다르게 할 때)', rule.final, { max: 40, list: 'positions', placeholder: '비우면 기관·결재 설정을 따름' })}${err}<div><button class="button primary" type="submit">저장</button></div></form>`) +
       panel('위임전결 규정', `<form class="panel-fields admin-form" id="delegation"><p class="muted">여기에 적은 직위의 결재자는 <b>전결</b> 버튼으로 결재를 끝낼 수 있습니다. 금액 칸이 있는 양식은 한도까지만 전결됩니다. 0이면 한도가 없습니다.</p>
         <datalist id="positions">${[...new Set(people.map((row) => row.position))].map((name) => '<option value="' + esc(name) + '">').join('')}</datalist>
         <div class="field-grid">${formSelect(key)}${field('position', '전결권자 직위', '', { required: true, max: 40, list: 'positions', placeholder: '예: 부장' })}${field('max_amount', '전결 한도 (원, 0은 제한 없음)', 0, { type: 'number', min: 0, required: true })}</div>${err}<div><button class="button primary" type="submit">규정 추가·변경</button></div></form>` +
-        table(delegations.filter((row) => forms()[row.form]?.active !== false), ['양식', '전결권자', '한도', ''], (row) => [esc(formName(row.form)), esc(row.position), row.max_amount ? money(row.max_amount) + ' 이하' : '제한 없음', `<button type="button" class="text-button" data-delegation="${row.id}">삭제</button>`], '등록된 전결 규정이 없습니다. 모든 문서가 결재선 끝까지 올라갑니다.'));
+        table(delegations.filter((row) => forms()[row.form]?.active !== false || !forms()[row.form]?.custom), ['양식', '전결권자', '한도', ''], (row) => [esc(formName(row.form)) + heirs(row.form), esc(row.position), row.max_amount ? money(row.max_amount) + ' 이하' : '제한 없음', `<button type="button" class="text-button" data-delegation="${row.id}">삭제</button>`], '등록된 전결 규정이 없습니다. 모든 문서가 결재선 끝까지 올라갑니다.'));
     content.querySelector('#rule-form').addEventListener('change', (event) => { location.hash = '#admin/rules?form=' + event.target.value; });
     const picker = linePicker(content.querySelector('#rule-line'), people, rule.steps);
     actionForm(content.querySelector('form'), async ({ instruction, final }) => { await api('/rules', 'POST', { form: key, instruction, final, steps: picker.get() }); notify('기본 결재선을 저장했습니다.'); });

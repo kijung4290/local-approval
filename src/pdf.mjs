@@ -12,7 +12,10 @@ async function load() {
 
 // 화면에 보이는 쪽 크기(pt). 자르기 영역과 돌린 각도까지 반영해, 화면 뷰어의 좌표와 같게 만든다.
 function shape(page) {
-  const crop = page.getCropBox();
+  const [cut, sheet] = [page.getCropBox(), page.getMediaBox()];
+  // 자르기 영역이 용지보다 크게 적힌 파일도 있어, 뷰어와 똑같이 겹치는 부분만 쓴다.
+  const [x, y] = [Math.max(cut.x, sheet.x), Math.max(cut.y, sheet.y)];
+  const crop = { x, y, width: Math.min(cut.x + cut.width, sheet.x + sheet.width) - x, height: Math.min(cut.y + cut.height, sheet.y + sheet.height) - y };
   const turn = ((page.getRotation().angle % 360) + 360) % 360;
   const sideways = turn === 90 || turn === 270;
   return { crop, turn, w: sideways ? crop.height : crop.width, h: sideways ? crop.width : crop.height };
@@ -38,6 +41,20 @@ export async function pageSizes(bytes, limit = pdfLimit) {
   return pages.map((page) => { const { w, h } = shape(page); return { w: Math.round(w * 100) / 100, h: Math.round(h * 100) / 100 }; });
 }
 
+// 적어 넣을 수 있는 칸(PDF 양식 필드)을 그냥 그림으로 굳힌다. 두면 겹친 글자를 가리고, 결재가 끝난 뒤에도 값을 바꿀 수 있다.
+function flatten(file) {
+  const form = file.getForm();
+  if (form.getFields().length) form.flatten({ updateFieldAppearances: false });
+}
+
+/** 양식으로 쓸 PDF를 굳혀서 돌려준다. */
+export async function solidPdf(bytes) {
+  const file = await open(bytes);
+  if (!file.getForm().getFields().length) return bytes;
+  try { flatten(file); } catch { throw new Problem('적어 넣는 칸이 들어 있는 PDF입니다. PDF 프로그램에서 [인쇄 → PDF로 저장]으로 다시 저장한 파일을 올려 주세요.'); }
+  return Buffer.from(await file.save());
+}
+
 // 쪽 내용을 줄여 아래로 내리고 위쪽에 결재란 자리를 만든다. 돌려 저장된 쪽도 '보이는 위쪽'이 비도록 계산한다.
 function makeRoom(page) {
   const { crop, turn, w } = shape(page);
@@ -55,6 +72,8 @@ function makeRoom(page) {
 export async function composePdf(original, layers, appendix, title = '', room = 0) {
   const { PDFDocument, degrees } = await load();
   const target = await open(original);
+  // 올린 서류는 원본을 그대로 보관하고, 내보내는 사본에서만 굳힌다. 굳히지 못하는 파일은 있는 그대로 내보낸다.
+  try { flatten(target); } catch { /* 모양 정보가 없는 칸 */ }
   const pages = target.getPages();
   if (room && pages[room - 1]) makeRoom(pages[room - 1]);
   for (const [index, bytes] of layers.entries()) {

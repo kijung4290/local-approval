@@ -295,7 +295,7 @@ export function documents(ctx) {
     const cond = [participant, buckets[bucket]];
     const args = viewer(actor);
     if (Object.hasOwn(categories, query.category)) { cond.push('d.category = $category'); args.$category = query.category; }
-    if (Object.hasOwn(ctx.forms(), query.form)) { cond.push('d.form = $form'); args.$form = query.form; }
+    if (Object.hasOwn(ctx.forms(), query.form)) { cond.push('d.form IN (SELECT value FROM json_each($forms))'); args.$forms = JSON.stringify(ctx.formFamily(query.form)); }
     if (['draft', 'pending', 'approved', 'rejected', 'recalled'].includes(query.status)) { cond.push('d.status = $status'); args.$status = query.status; }
     if (query.folder) { cond.push('d.folder_id = $folder'); args.$folder = integer(query.folder, '문서철'); }
     if (query.q?.trim()) {
@@ -400,8 +400,8 @@ export function documents(ctx) {
     const files = all('SELECT id, filename, data FROM attachments WHERE document_id = ? AND id NOT IN (SELECT attachment_id FROM removed_files) ORDER BY id', id)
       .map((file) => [file.id, file.filename, sha256(file.data)]);
     // PDF 양식은 바탕이 된 PDF가 바뀌지 않았는지도 함께 확인한다. 나머지 양식의 계산 방식은 예전 그대로다.
-    const { pdf } = formOf(doc.form) || {};
-    const paper = doc.paper_id ? [doc.paper_id, doc.paper_layout] : pdf ? [sha256(ctx.formFile(pdf.file).data), pdf.marks] : [];
+    const { pdf, fields: slots } = formOf(doc.form) || {};
+    const paper = doc.paper_id ? [doc.paper_id, doc.paper_layout] : pdf ? [sha256(ctx.formFile(pdf.file).data), pdf.marks, pdf.stamp, slots] : [];
     return sha256(JSON.stringify([doc.number, doc.form, doc.author_id, doc.title, doc.body, doc.rich, doc.fields, doc.revision, doc.submitted, doc.approved, steps.map(Object.values), files, ...paper]));
   }
 

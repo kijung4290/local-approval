@@ -47,8 +47,9 @@ export async function openPdf(target, source, { note = '', maxScale = 1.6 } = {}
     for (const item of pages) {
       item.node.style.width = item.width * scale + 'px';
       item.node.style.height = item.height * scale + 'px';
-      // 글자 크기는 PDF의 pt에 이 값을 곱해 정하므로, 확대해도 인쇄본과 비율이 같다.
-      item.node.style.setProperty('--pt', scale + 'px');
+      item.node.style.aspectRatio = item.width + ' / ' + item.height;
+      // 1pt를 '쪽 너비의 몇 분의 일'로 정한다. 확대하거나 종이에 인쇄해도 글자와 칸의 비율이 그대로다.
+      item.node.style.setProperty('--pt', `calc(100cqw / ${item.width})`);
     }
     pages.forEach((item) => { item.scale = scale; });
     await Promise.all(pages.filter((item) => item.near).map(paintPage));
@@ -93,7 +94,9 @@ export async function openPdf(target, source, { note = '', maxScale = 1.6 } = {}
   draw().catch((error) => console.error(error));
   // 한 쪽을 조금 줄여 아래로 내리고 위에 결재란 자리를 만든다.
   const setRoom = (number) => pages.forEach((item) => item.node.classList.toggle('with-room', item.number === number));
-  return { pages, setZoom, setRoom, note: target.querySelector('.pdf-note'), layer: (number) => pages[number - 1]?.layer };
+  // 인쇄하기 전에 아직 그리지 않은 쪽까지 모두 그린다.
+  const drawAll = () => Promise.all(pages.map((item) => { item.near = true; return paintPage(item).then(() => item.first); }));
+  return { pages, setZoom, setRoom, drawAll, note: target.querySelector('.pdf-note'), layer: (number) => pages[number - 1]?.layer };
 }
 
 // 화면 보안 정책이 style 속성을 막으므로 위치는 스크립트로 정한다.

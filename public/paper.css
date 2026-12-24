@@ -85,18 +85,18 @@
 }
 
 /* PDF 양식 위에 얹는 글자와 서명. 크기는 PDF의 pt 단위이고, 화면에서는 확대 배율(--pt)을 곱한다. */
-.pdf-box { position: absolute; display: flex; align-items: center; overflow: hidden; padding: 0 2pt; color: #111; font-family: "Malgun Gothic", "맑은 고딕", sans-serif; line-height: 1.3; white-space: nowrap; }
+.pdf-box { position: absolute; display: flex; align-items: center; overflow: hidden; padding: 0 calc(var(--pt, 1pt) * 2); color: #111; font-family: "Malgun Gothic", "맑은 고딕", sans-serif; line-height: 1.3; white-space: nowrap; }
 .pdf-box.align-center { justify-content: center; text-align: center; }
 .pdf-box.align-right { justify-content: flex-end; text-align: right; }
-.pdf-box.multi { align-items: flex-start; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; padding: 1.5pt 2pt; }
+.pdf-box.multi { align-items: flex-start; white-space: pre-wrap; word-break: break-all; line-height: 1.5; padding: calc(var(--pt, 1pt) * 1.5) calc(var(--pt, 1pt) * 2); }
 .pdf-box.strong { font-weight: 700; }
 .pdf-box.pdf-footer { color: #6d7780; overflow: visible; }
 .pdf-box.pdf-sign { padding: 0; overflow: visible; }
 .pdf-box.pdf-sign > span { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
 .pdf-box.pdf-sign .stamp, .pdf-box.pdf-sign .sign { width: auto; height: auto; max-width: 100%; max-height: 100%; }
 .pdf-box.pdf-sign .stamp { height: 100%; }
-.pdf-box.pdf-sign small { position: absolute; left: 0; top: 0; font-size: 5.5pt; font-weight: 700; color: #35505c; }
-.pdf-box .sign-empty { color: #9aa5ac; font-size: 8pt; }
+.pdf-box.pdf-sign small { position: absolute; left: 0; top: 0; font-size: calc(var(--pt, 1pt) * 5.5); font-weight: 700; color: #35505c; }
+.pdf-box .sign-empty { color: #9aa5ac; font-size: calc(var(--pt, 1pt) * 8); }
 .paper-appendix .paper-body { min-height: 0; }
 .pdf-box.pdf-table { padding: 0; overflow: visible; }
 .pdf-box.pdf-table > span, .sign-svg { display: block; width: 100%; height: 100%; }

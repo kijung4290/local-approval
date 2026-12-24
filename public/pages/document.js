@@ -84,7 +84,8 @@ export async function details(content, route) {
 
   const on = (selector, callback) => content.querySelector(selector)?.addEventListener('click', callback);
   const quick = async (path, message) => { try { await api(path, 'POST', {}); notify(message); refresh(); } catch (error) { notify(error.message); } };
-  on('#print', () => window.print());
+  let opened = null;
+  on('#print', async () => { await (await opened)?.drawAll(); window.print(); });
   // 보관 PC가 만든 PDF를 보여 준다. 뷰어 위쪽의 단추로 인쇄하거나, 파일로 내려받는다.
   on('#pdf', async () => {
     const link = base + '/pdf' + (doc.via ? '?via=' + doc.via + '&' : '?');
@@ -95,7 +96,7 @@ export async function details(content, route) {
   });
   if (doc.pdf) {
     const target = content.querySelector('#pdf-paper');
-    openPdf(target, doc.pdf.url).then((viewer) => { viewer.setRoom(doc.pdf.room); drawBoxes(viewer, pdfBoxes(doc, office, image)); }, (error) => pdfError(target, error));
+    opened = openPdf(target, doc.pdf.url).then((viewer) => { viewer.setRoom(doc.pdf.room); drawBoxes(viewer, pdfBoxes(doc, office, image)); return viewer; }, (error) => { pdfError(target, error); return null; });
   }
   on('#confirm', () => quick('/documents/' + doc.id + '/confirm', '대결 내용을 확인했습니다.'));
   on('#seal', () => ask('직인 찍기', '찍기', '<p>발신명의 옆에 기관 직인을 찍고, 누가 언제 찍었는지 직인 대장에 남깁니다.</p>', async () => { await api('/documents/' + doc.id + '/seal', 'POST', {}); notify('직인을 찍었습니다.'); refresh(); }));

@@ -1,5 +1,5 @@
 import { categories, statuses } from '../catalog.js';
-import { api, ask, categoryClay, clay, clock, day, documentTable, empty, esc, field, formData, formName, forms, heading, href, isRole, money, newLink, notify, option, pager, panel, pathList, qs, refresh, state, user, when } from '../core.js';
+import { api, ask, categoryClay, clay, clock, day, documentTable, empty, esc, field, formData, formName, forms, heading, href, isRole, knowForms, money, newLink, notify, option, pager, panel, pathList, qs, refresh, state, user, when } from '../core.js';
 
 // 이름, 아이콘, 설명, 숫자 표시에 쓸 항목
 export const boxes = {
@@ -18,6 +18,7 @@ export const boxes = {
 
 export async function home(content) {
   const data = await api('/home');
+  await knowForms([...data.inbox, ...data.progress, ...data.recent]);
   Object.assign(state, { counts: data.counts });
   const cards = [['inbox', '결재 대기', '내 처리가 필요한 문서', 'inbox', 'approve'], ['progress', '진행 중', '올린 뒤 결재 중인 문서', 'progress', 'clock'], ['drafts', '임시저장·반려', '마저 쓰거나 고칠 문서', 'drafts', 'document'], ['reference', '참조·공람', '아직 열어 보지 않은 문서', 'unread', 'chat']];
   const row = (doc) => `<a class="inbox-row" href="${href(doc.id)}">${clay(categoryClay[doc.category])}
@@ -48,12 +49,14 @@ export async function list(content, route) {
   const box = Object.hasOwn(boxes, route.id) ? route.id : 'all';
   const { query } = route;
   const data = await api('/documents?' + qs({ ...query, box }));
+  await knowForms(data.items);
   const bulk = box === 'inbox' && data.items.length > 0;
-  const formOptions = Object.entries(forms()).filter(([, form]) => form.active !== false || form.custom);
+  // 고치기 전 판은 지금 양식과 함께 찾아지므로 따로 보여 주지 않는다.
+  const formOptions = Object.entries(forms()).filter(([, form]) => form.active !== false || !form.custom || !form.next);
   content.innerHTML = `${heading(boxes[box][0], boxes[box][2], newLink())}
     <form class="filters"><label class="search-label">검색어<input name="q" value="${esc(query.q)}" placeholder="제목, 본문, 문서번호, 기안자, 첨부파일 이름" maxlength="150"></label>
       <label>업무 구분<select name="category">${option('', '전체', query.category)}${Object.entries(categories).map(([key, item]) => option(key, item.name, query.category)).join('')}</select></label>
-      <label>양식<select name="form">${option('', '전체', query.form)}${formOptions.map(([key, form]) => option(key, form.name + (form.active === false ? ' (이전)' : ''), query.form)).join('')}</select></label>
+      <label>양식<select name="form">${option('', '전체', query.form)}${formOptions.map(([key, form]) => option(key, form.name + (form.active === false ? ' (숨김)' : ''), query.form)).join('')}</select></label>
       ${when(['all', 'mine', 'archive'].includes(box), `<label>상태<select name="status">${option('', '전체', query.status)}${Object.entries(statuses).map(([key, item]) => option(key, item, query.status)).join('')}</select></label>`)}
       ${when(state.catalog.folders.length, `<label>문서철<select name="folder">${option('', '전체', query.folder)}${state.catalog.folders.map((item) => option(item.id, item.year + ' ' + item.name, query.folder)).join('')}</select></label>`)}
       ${field('from', '작성 시작일', query.from, { type: 'date' })}${field('to', '작성 종료일', query.to, { type: 'date' })}

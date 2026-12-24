@@ -6,7 +6,7 @@ import { extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { application, isLoopback, isPrivate, localAddresses } from './network.mjs';
 import { fileLimit } from './documents.mjs';
-import { pageSizes, paperLimit, pdfLimit } from './pdf.mjs';
+import { pageSizes, paperLimit, pdfLimit, solidPdf } from './pdf.mjs';
 import { Problem, safeName, sha256, sniffPreview, today } from './util.mjs';
 
 const mimes = { '.mjs': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2', '.bcmap': 'application/octet-stream', '.pfb': 'application/octet-stream', '.ttf': 'font/ttf', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
@@ -210,7 +210,9 @@ export async function createWeb({ store, port, publicFolder, tls = null, demo = 
     ['POST', '/admin/forms/builtin', async ({ actor, req }) => store.toggleBuiltin(actor, await input(req))],
     ['POST', '/admin/forms/file', async ({ actor, req, query }) => {
       store.rights(actor, ['admin']);
-      const bytes = await rawFile(req, pdfLimit.bytes);
+      const raw = await rawFile(req, pdfLimit.bytes);
+      await pageSizes(raw);
+      const bytes = await solidPdf(raw);
       return store.saveFormFile(actor, query.name || '양식.pdf', bytes, await pageSizes(bytes));
     }],
     ['DELETE', '/admin/forms/' + id, ({ actor, ids }) => store.hideForm(actor, ids[0])],

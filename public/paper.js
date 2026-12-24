@@ -132,18 +132,24 @@ export function formatDate(value, format = 'dot') {
   return { kor: `${year}년 ${month}월 ${date}일`, year: String(year), month: String(month), day: String(date) }[format] || day(value);
 }
 
-// 칸보다 긴 글은 글자를 조금 줄인다(최대 40%). 한글은 글자 크기만큼, 영문·숫자는 절반쯤 차지한다고 본다.
-function fitSize(text, size, width, lines) {
-  const longest = Math.max(1, ...String(text).split('\n').map((line) => [...line].reduce((sum, char) => sum + (char.charCodeAt(0) > 0x2e7f ? 1 : 0.56), 0)));
-  const room = width * lines;
-  return longest * size <= room ? size : Math.max(size * 0.6, room / longest);
+// 칸에 다 들어가는 글자 크기를 찾는다(최대 40%까지 줄임). 그래도 넘치면 0을 돌려주고, 전문은 뒤쪽 확인표에 싣는다.
+// 한글은 글자 크기만큼, 영문·숫자는 절반쯤 차지한다고 보고 여유를 조금 둔다.
+function fitSize(text, size, width, height, multiline) {
+  const lines = String(text).split('\n').map((line) => [...line].reduce((sum, char) => sum + (char.charCodeAt(0) > 0x2e7f ? 1 : 0.6), 0));
+  for (let now = size; now >= size * 0.6 - 0.01; now -= 0.25) {
+    const need = lines.reduce((sum, length) => sum + Math.max(1, Math.ceil(length * now * 1.04 / width)), 0);
+    if (multiline ? need * now * 1.5 + 3 <= Math.max(height, now * 1.5 + 3) : need === 1) return now;
+  }
+  return 0;
 }
 
 const matches = (mark, step, order) => mark.job ? step.job === mark.job : step.kind === 'approve' && order === mark.order;
 // 서명 칸에 들어갈 결재자. 순서로 정한 칸은 '결재'만 세고, 직위로 정한 칸은 협조자도 찾는다.
 function signerOf(doc, mark) {
   let order = 0;
-  return doc.steps.find((step) => { if (step.kind === 'approve') order += 1; return matches(mark, step, order); });
+  const found = doc.steps.filter((step) => { if (step.kind === 'approve') order += 1; return matches(mark, step, order); });
+  // 직위가 같은 협조자가 앞에 있어도, 결재한 사람의 칸이 먼저다.
+  return found.find((step) => step.kind === 'approve') || found[0];
 }
 
 // 화면과 인쇄가 같은 모양을 쓰도록 칸의 꾸밈을 한 이름으로 정한다.
@@ -173,39 +179,50 @@ export function signTableSvg(doc, image) {
 }
 
 /** PDF 위에 얹을 글자와 서명의 목록. 화면은 이것을 뷰어 위에 놓고, 보관 PC는 같은 자리에 인쇄한다. */
-export function pdfBoxes(doc, office, image) {
+export const pdfBoxes = (doc, office, image) => layoutPdf(doc, office, image).boxes;
+
+function layoutPdf(doc, office, image) {
   const { sizes, marks, stamp: footer } = doc.pdf;
   const boxes = [];
-  const put = (box, text, extra = {}) => {
+  const overflow = [];
+  const put = (box, text, extra = {}, label = '') => {
     if (text === '' || text == null) return;
-    const width = sizes[box.page - 1].w * box.w - 4;
-    boxes.push({ ...box, size: fitSize(text, box.size, width, extra.lines || 1), html: esc(text).replaceAll('\n', '<br>'), ...extra });
+    const { w, h } = sizes[box.page - 1];
+    const fit = (value) => fitSize(value, box.size, Math.max(1, w * box.w - 4), h * box.h, extra.multiline);
+    let size = fit(text);
+    let shownText = text;
+    if (!size) {
+      if (label && !overflow.some((item) => item.label === label)) overflow.push({ label, text });
+      shownText = '뒤쪽 확인표에 적음';
+      size = fit(shownText) || box.size * 0.6;
+    }
+    boxes.push({ ...box, size, html: esc(shownText).replaceAll('\n', '<br>'), ...extra });
   };
   const fieldText = (field, box) => field.type === 'date' ? formatDate(doc.fields[field.id], box.format) : fieldValue(field, doc.fields);
   for (const field of doc.formFields) {
     if (!field.box || fieldValue(field, doc.fields) === '') continue;
-    if (field.type === 'textarea') put(field.box, fieldText(field, field.box), { multiline: true, lines: 4 });
+    if (field.type === 'textarea') put(field.box, fieldText(field, field.box), { multiline: true }, field.label);
     else if (field.type === 'check') put({ ...field.box, align: 'center', size: Math.max(field.box.size, 11) }, '✓', { bold: true });
-    else put(field.box, fieldText(field, field.box));
+    else put(field.box, fieldText(field, field.box), {}, field.label);
   }
   const picture = (mark, name, sign, tags, faded) => boxes.push({ ...mark, align: 'center', sign: true, html: faded ? '<span class="sign-empty">' + esc(name) + '</span>' : (tags.length ? '<small>' + tags.join('·') + '</small>' : '') + markImage(name, sign, image) });
   const submitted = Boolean(doc.submitted);
   for (const mark of marks) {
     if (mark.type === 'copy') {
       const field = doc.formFields.find((item) => item.id === mark.field);
-      if (field) put(mark, fieldText(field, mark));
+      if (field) put(mark, fieldText(field, mark), {}, field.label);
     } else if (mark.type === 'signTable') boxes.push({ ...mark, table: true, html: signTableSvg(doc, image).replace('xMaxYMin', { left: 'xMinYMin', center: 'xMidYMin' }[mark.align] || 'xMaxYMin') });
     else if (mark.type === 'authorSign') { if (submitted) picture(mark, doc.author, doc.author_sign, []); }
     else if (['sign', 'signName', 'signDate'].includes(mark.type)) {
       const step = signerOf(doc, mark);
       if (!step || step.decision === 'skip') continue;
       const signed = step.decision === 'approve';
-      if (mark.type === 'sign') { if (submitted) picture(mark, signed ? step.actor_name || step.name : step.name, step.sign_id, labels(step), !signed); }
+      if (mark.type === 'sign') { if (submitted) picture(mark, signed ? step.actor_name || step.name : step.name, step.sign_id, [...(step.kind === 'agree' ? ['협조'] : []), ...labels(step)], !signed); }
       else if (mark.type === 'signName') put(mark, step.actor_name || step.name);
       else if (signed) put(mark, formatDate(step.acted, mark.format));
     } else {
       put(mark, { author: doc.author, department: doc.department, job: doc.author_position, title: doc.title, org: office.org, number: doc.number,
-        draftDate: formatDate(doc.submitted || doc.created, mark.format), doneDate: formatDate(doc.approved, mark.format) }[mark.type]);
+        draftDate: formatDate(doc.submitted || doc.created, mark.format), doneDate: formatDate(doc.approved, mark.format) }[mark.type], {}, { title: '제목', department: '기안자 부서', org: '기관명' }[mark.type]);
     }
   }
   if (footer && doc.number) {
@@ -213,7 +230,7 @@ export function pdfBoxes(doc, office, image) {
     boxes.push({ page, x: 0.05, y: 1 - 16 / sizes[page - 1].h, w: 0.9, h: 11 / sizes[page - 1].h, size: 6.5, align: 'center', footer: true,
       html: esc(office.org) + ' · ' + esc(doc.number) + (doc.seal ? ' · 무결성 확인값 ' + esc(doc.seal.slice(0, 32)) : '') });
   }
-  return boxes;
+  return { boxes, overflow };
 }
 
 const markImage = (name, sign, image) => mark(name, sign, image);
@@ -226,11 +243,18 @@ export function appendixHtml(doc, office, image) {
   const copied = new Set(doc.pdf.marks.filter((item) => item.type === 'copy').map((item) => item.field));
   const extra = doc.formFields.filter((field) => !field.box && !copied.has(field.id) && fieldValue(field, doc.fields) !== '');
   const body = (doc.body || '').trim();
-  if (!homeless.length && !extra.length && !body && !doc.steps.some((step) => step.comment)) return '';
+  const { overflow } = layoutPdf(doc, office, image);
+  const has = (...types) => doc.pdf.marks.some((item) => types.includes(item.type));
+  // 문서번호나 기안자를 PDF에서 알 수 없으면 확인표가 꼭 있어야 한다.
+  const nameless = !(doc.pdf.stamp || has('number')) || !has('author', 'authorSign', 'signTable');
+  const files = doc.attachments || [];
+  const links = (doc.links || []).filter((link) => link.open !== false);
+  if (!homeless.length && !extra.length && !overflow.length && !files.length && !links.length && !body && !nameless && !doc.urgent && !doc.steps.some((step) => step.comment)) return '';
+  const rows = [...extra.map((field) => [field.label, fieldValue(field, doc.fields)]), ...overflow.filter((item) => item.label !== '제목').map((item) => [item.label, item.text])];
   return `<article class="paper paper-appendix"><header class="paper-top"><div class="paper-name"><small>${esc(doc.formName)}</small><h2>결재 확인</h2></div>${homeless.length ? signTable(doc, image) : ''}</header>
     <table class="paper-facts"><tbody><tr><th>문서번호</th><td>${esc(doc.number || '결재 완료 시 부여')}</td><th>기안자</th><td>${esc([doc.department, doc.author_position, doc.author].filter(Boolean).join(' '))}</td></tr>
-    <tr class="paper-title"><th>제목</th><td colspan="3">${esc(doc.title)}</td></tr>${extra.map((field) => `<tr><th>${esc(field.label)}</th><td colspan="3">${esc(fieldValue(field, doc.fields)).replaceAll('\n', '<br>')}</td></tr>`).join('')}</tbody></table>
-    ${body ? '<div class="paper-body rich">' + bodyOf(doc, '') + '</div>' : ''}${opinions(doc)}${seal(doc)}</article>`;
+    <tr class="paper-title"><th>제목</th><td colspan="3">${doc.urgent ? '<b class="urgent">긴급</b> ' : ''}${esc(doc.title)}</td></tr>${rows.map(([label, text]) => `<tr><th>${esc(label)}</th><td colspan="3">${esc(text).replaceAll('\n', '<br>')}</td></tr>`).join('')}</tbody></table>
+    ${body ? '<div class="paper-body rich">' + bodyOf(doc, '') + '</div>' : ''}${attached(doc, '')}${links.length ? '<dl class="paper-attached"><dt>관련</dt><dd>' + links.map((link) => '<div>' + esc((link.number || '') + ' ' + link.title) + '</div>').join('') + '</dd></dl>' : ''}${opinions(doc)}${seal(doc)}</article>`;
 }
 
 export const stepLabel = (step) => stepKinds[step.kind];

@@ -23,7 +23,11 @@ export const clay = (key) => '<img class="clay-icon" src="/img/icon-' + key + '.
 export const categoryClay = { general: 'document', finance: 'budget', hr: 'person' };
 export const user = () => state.session.actor;
 export const forms = () => state.catalog.forms;
-export const formName = (key) => forms()[key]?.name || key;
+export const formName = (key) => forms()[key]?.name || '새 양식';
+// 목록에 모르는 양식이 있으면(그사이 관리자가 만든 양식) 양식 목록을 다시 받는다.
+export async function knowForms(items) {
+  if (items.some((item) => !forms()[item.form])) state.catalog = await api('/catalog');
+}
 export const year = () => Number(state.session.today.slice(0, 4));
 export const isRole = (...list) => list.includes(user().role);
 export const formData = (form) => Object.fromEntries(new FormData(form));

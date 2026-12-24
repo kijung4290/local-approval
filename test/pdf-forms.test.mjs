@@ -158,7 +158,7 @@ test('올린 PDF 서류에 결재란을 붙이고, 결재할 때마다 도장이
   for (const [index, person] of [finance, other, manager, director].entries()) { doc = act(store, person, doc); assert.equal(count(), index + 2); }
   assert.equal(doc.status, 'approved');
   assert.ok(stamps().includes('협조'));
-  assert.equal(appendixHtml(doc, { org: '기관', info: {} }, () => ''), '');
+  assert.match(appendixHtml(doc, { org: '기관', info: {} }, () => ''), /붙임.*참고\.txt/s, '따로 붙인 파일은 확인표에 적힌다');
   assert.equal(store.verify(staff, saved.id).ok, true);
   store.db.exec("UPDATE documents SET paper_layout = '{}'");
   assert.equal(store.verify(staff, saved.id).ok, false, '결재란 자리가 바뀌어도 알아낸다');
@@ -219,4 +219,65 @@ test('자리를 만들 때는 돌려 저장된 쪽도 보이는 위쪽이 비도
     const [nx, ny] = await where(both);
     assert.ok(Math.abs(nx - (0.05 + 0.9 * x)) < 0.002 && Math.abs(ny - (0.1 + 0.9 * y)) < 0.002, turn + '도 ' + [x, y, nx, ny]);
   }
+});
+
+test('칸보다 긴 글은 잘리지 않고 전문이 확인표에 실린다', async (t) => {
+  const { store, admin, staff, manager } = office(t);
+  const { id } = await leaveForm(store, admin);
+  const day = year + '-12-28';
+  const office1 = { org: '기관', info: {} };
+  const long = '비상 연락처를 아주 길게 적은 내용입니다. '.repeat(8).trim();
+  const doc = send(store, staff, id, { kind: '연차', start: day, end: day, days: 1, f1: long }, line(manager), { body: '' });
+  assert.ok(pdfBoxes(doc, office1, () => '').some((item) => item.html === '뒤쪽 확인표에 적음'));
+  assert.ok(appendixHtml(doc, office1, () => '').includes(long));
+  const short = send(store, staff, id, { kind: '연차', start: year + '-12-27', end: year + '-12-27', days: 1, f1: '010-0000-0000' }, line(manager), { body: '' });
+  assert.equal(appendixHtml(short, office1, () => ''), '');
+});
+
+test('같은 직위의 협조자가 있어도 결재한 사람이 서명 칸에 들어간다', async (t) => {
+  const { store, admin, add, staff, director } = office(t);
+  const [helper, boss] = [add('협조팀장', 'helper', 'staff', { position: '부장' }), add('결재팀장', 'boss', 'staff', { position: '부장' })];
+  const { id } = await leaveForm(store, admin);
+  const values = (day) => ({ kind: '병가', start: year + day, end: year + day, days: 1 });
+  let doc = send(store, staff, id, values('-12-20'), line([helper], boss, director), { body: '' });
+  doc = act(store, boss, act(store, helper, doc));
+  const signs = () => pdfBoxes(doc, { org: '기관', info: {} }, () => '').filter((item) => item.sign).map((item) => item.html);
+  assert.ok(signs().some((html) => html.includes('결재팀장')) && !signs().some((html) => html.includes('협조팀장')));
+  doc = act(store, helper, send(store, staff, id, values('-12-21'), line([helper], director), { body: '' }));
+  assert.ok(signs().some((html) => html.includes('협조팀장') && html.includes('<small>협조')));
+});
+
+test('업무를 바꾼 PDF 양식은 기본 양식을 돌려주고, 대장은 한 묶음으로 보인다', async (t) => {
+  const { store, admin, staff, manager } = office(t);
+  const first = await leaveForm(store, admin);
+  const day = (value) => ({ kind: '병가', start: year + value, end: year + value, days: 1, f1: '가' });
+  act(store, manager, send(store, staff, first.id, day('-12-11'), line(manager)));
+  const second = await leaveForm(store, admin, { id: Number(first.id.slice(1)) });
+  act(store, manager, send(store, staff, second.id, day('-12-12'), line(manager)));
+  assert.equal(store.register(staff, { kind: 'form', form: 'leave', year }).length, 2);
+  assert.equal(store.register(staff, { kind: 'form', form: second.id, year }).length, 2);
+  assert.equal(store.listing(staff, { form: 'leave' }).total, 2);
+  assert.equal(store.forms().leave.active, false);
+  await leaveForm(store, admin, { id: Number(second.id.slice(1)), base: '', fields: [], marks: [] });
+  assert.notEqual(store.forms().leave.active, false);
+  // 칸의 자리나 이름을 자료에서 몰래 바꾸면 위변조로 알아낸다.
+  const [row] = store.register(staff, { kind: 'form', form: 'leave', year });
+  assert.equal(store.verify(staff, row.id).ok, true);
+  store.db.exec("UPDATE custom_forms SET fields = replace(fields, '비상 연락처', '다른 이름')");
+  store.saveForm(admin, { name: '아무', category: 'general', retention: '1', fields: [] });
+  assert.equal(store.verify(staff, row.id).ok, false);
+});
+
+test('적어 넣는 칸이 든 PDF는 굳히고, 용지보다 큰 자르기 영역은 용지에 맞춘다', async () => {
+  const { solidPdf } = await import('../src/pdf.mjs');
+  const pdf = await PDFDocument.create();
+  const page = pdf.addPage([400, 200]);
+  const input = pdf.getForm().createTextField('name');
+  input.setText('ABC');
+  input.addToPage(page, { x: 50, y: 50, width: 120, height: 20 });
+  const solid = await PDFDocument.load(await solidPdf(Buffer.from(await pdf.save())));
+  assert.equal(solid.getForm().getFields().length, 0);
+  const plain = await sample();
+  assert.equal(await solidPdf(plain), plain);
+  assert.deepEqual(await pageSizes(await sample([{ size: [400, 200], crop: [-30, -40, 460, 280] }])), [{ w: 400, h: 200 }]);
 });

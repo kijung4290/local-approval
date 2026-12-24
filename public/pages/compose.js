@@ -374,9 +374,11 @@ export const formCards = () => Object.entries(categories).map(([category, item])
 
 export async function compose(content, route) {
   const editing = route.page === 'edit';
+  // 화면을 켜 둔 사이 관리자가 양식을 바꿨을 수 있으므로, 쓰기 시작할 때마다 새로 받는다.
+  state.catalog = await api('/catalog');
   // 고친 양식의 옛 문서를 복사하면 지금 쓰는 새 양식으로 이어 준다.
   let wanted = route.id || '';
-  while (forms()[wanted]?.active === false && forms()[wanted].next) wanted = forms()[wanted].next;
+  for (let hop = 0; hop < 50 && forms()[wanted]?.active === false; hop += 1) wanted = forms()[wanted].next || forms()[wanted].base || '';
   if (!editing && (!Object.hasOwn(forms(), wanted) || forms()[wanted].active === false)) {
     content.innerHTML = heading('새 기안', '업무에 맞는 문서 양식을 선택하세요. 필요한 양식은 관리자 설정에서 직접 만들 수 있습니다.') +
       when(forms().pdfdoc.active !== false, `<a class="make-card wide-card" href="#new/pdfdoc"><img src="/img/icon-approve.svg" alt=""><span><strong>PDF 서류 올려서 결재받기</strong><small>가지고 있는 PDF 서류에 결재란을 붙입니다. 결재할 때마다 그 서류에 도장이 하나씩 찍힙니다.</small></span></a>`) + formCards();
@@ -395,8 +397,9 @@ export async function compose(content, route) {
   // PDF 양식에 따로 정한 결재선이 없으면 연결한 업무의 결재선을 쓴다. 기본 본문은 PDF에 이미 있는 내용이라 가져오지 않는다.
   const rule = rules[key] || (rules[task] && { ...rules[task], instruction: '' }) || { steps: [], missing: [], instruction: '' };
   const first = doc || (source ? { ...source, title: route.query.copy ? source.title : source.title.replace(/(품의|신청)(서)?$/, '').trim() + ' ' + form.name, steps: route.query.copy ? source.steps : rule.steps, readers: [], links: route.query.from ? [source] : [] } : null);
-  // 칸 구성이 바뀐 양식이면 이름과 종류가 같은 칸끼리만 값을 옮긴다.
-  const carried = source && route.query.copy && source.form !== key ? Object.fromEntries(form.fields.flatMap((item) => {
+  // 다른 양식의 값을 옮길 때, 업무 칸은 그대로 옮기고 기관이 만든 칸(f1, f2…)은 이름과 종류가 같을 때만 옮긴다. 번호만 같으면 전혀 다른 칸일 수 있다.
+  const carried = source && source.form !== key ? Object.fromEntries(form.fields.flatMap((item) => {
+    if (!/^f\d+$/.test(item.id)) return source.fields[item.id] != null ? [[item.id, source.fields[item.id]]] : [];
     const old = source.formFields.find((entry) => entry.label === item.label && entry.type === item.type);
     return old && source.fields[old.id] != null ? [[item.id, source.fields[old.id]]] : [];
   })) : first?.fields;
@@ -457,7 +460,9 @@ export async function compose(content, route) {
   form$.addEventListener('input', () => { state.dirty = true; });
   const linePeople = () => steps.get().map((step) => ({ ...step, person: people.find((item) => item.id === step.id) }));
   const paper = form.paper ? paperStage(find('#pdf-stage'), form$, doc, linePeople) : null;
-  if (form.pdf) await fillPdf(find('#pdf-stage'), form$, form, values, key, sources, linePeople).catch((error) => pdfError(find('#pdf-stage'), error));
+  // PDF를 여는 동안에도 저장 단추가 바로 작동해야 하므로 기다리지 않고 진행한다. 칸이 놓이기 전에는 저장을 막아 적어 둔 값을 지킨다.
+  let pdfState = form.pdf ? 'opening' : 'ready';
+  if (form.pdf) fillPdf(find('#pdf-stage'), form$, form, values, key, sources, linePeople).then(() => { pdfState = 'ready'; }, (error) => { pdfState = 'failed'; if (find('#pdf-stage')) pdfError(find('#pdf-stage'), error); });
 
   let saved = lines;
   const saveLine = find('#saved-line');
@@ -536,9 +541,11 @@ export async function compose(content, route) {
 
   state.dirty = false;
   actionForm(form$, async (data, submitter) => {
+    if (pdfState === 'opening') throw new Error('PDF 양식을 여는 중입니다. 잠시 뒤 다시 눌러 주세요.');
+    if (pdfState === 'failed') throw new Error('PDF 양식을 열지 못해 저장할 수 없습니다. 보관 PC 연결을 확인하고 이 화면을 다시 열어 주세요.');
     if (!data.title.trim()) { form$.elements.title.focus(); throw new Error('제목을 입력해 주세요.'); }
     if (submitter?.value === 'submit' && missing.length) { find('#line-warning').scrollIntoView({ block: 'center' }); throw new Error('사용 중지된 결재자가 빠졌습니다. 결재선을 확인해 주세요.'); }
-    if (submitter?.value === 'submit' && paper && !paper.ready()) { find('#pdf-stage').scrollIntoView({ block: 'center' }); throw new Error('결재받을 PDF 서류를 올려 주세요.'); }
+    if (submitter?.value === 'submit' && paper && !paper.ready()) { find('#pdf-stage').scrollIntoView({ block: 'center' }); throw new Error(paper.pending() ? '서류를 여는 중입니다. 잠시 뒤 다시 눌러 주세요.' : '결재받을 PDF 서류를 올려 주세요.'); }
     const fields = Object.fromEntries(form.fields.map((item) => [item.id, itemReaders[item.id] ? itemReaders[item.id]() : data['data_' + item.id]]));
     const saving = await api('/documents' + (docId ? '/' + docId : ''), docId ? 'PUT' : 'POST', {
       form: key, title: data.title, rich: body.get(), fields, steps: steps.get(), readers: readers(), links: links.map((link) => link.id), updated,

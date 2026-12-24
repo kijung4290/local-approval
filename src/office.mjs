@@ -38,6 +38,14 @@ export function office(ctx) {
   }
 
   const baseOf = (key) => forms()[key]?.base || key;
+  // 찾기와 대장에서 한 양식으로 볼 묶음: 기본 양식은 그 업무로 처리하는 PDF 양식까지, 만든 양식은 고치기 전 판까지.
+  function formFamily(key) {
+    const list = Object.entries(forms());
+    if (!forms()[key]?.custom) return [key, ...list.filter(([, form]) => form.base === key).map(([id]) => id)];
+    const family = [key];
+    for (let index = 0; index < family.length; index += 1) family.push(...list.filter(([, form]) => form.custom && form.next === family[index]).map(([id]) => id));
+    return family;
+  }
 
   // 칸 위치는 쪽 크기에 대한 비율(0~1)로 저장해, 화면 크기나 확대 배율이 달라도 같은 자리에 놓이게 한다.
   function cleanBox(box, pages, label) {
@@ -93,10 +101,12 @@ export function office(ctx) {
     const fields = [...linked, ...own];
     const layout = file ? { marks: cleanMarks(input.marks || [], pages, keys), stamp: input.stamp !== false } : null;
     return atomic(() => {
+      let oldBase = '';
       if (input.id) {
-        const old = get('SELECT id FROM custom_forms WHERE id = ? AND active = 1', integer(input.id, '양식'));
+        const old = get('SELECT id, base FROM custom_forms WHERE id = ? AND active = 1', integer(input.id, '양식'));
         if (!old) throw new Problem('양식을 찾을 수 없습니다.', 404);
         run('UPDATE custom_forms SET active = 0 WHERE id = ?', old.id);
+        oldBase = old.base;
       }
       const id = Number(run('INSERT INTO custom_forms(name, category, fields, retention, file_id, base, layout, created) VALUES(?, ?, ?, ?, ?, ?, ?, ?)',
         name, category, JSON.stringify(fields), retention, file?.id ?? null, base, layout ? JSON.stringify(layout) : '', now()).lastInsertRowid);
@@ -106,6 +116,7 @@ export function office(ctx) {
         run('INSERT INTO rules(form, instruction, approvers, final) SELECT ?, instruction, approvers, final FROM rules WHERE form = ?', 'c' + id, 'c' + input.id);
         run('INSERT INTO delegations(form, position, max_amount) SELECT ?, position, max_amount FROM delegations WHERE form = ?', 'c' + id, 'c' + input.id);
       }
+      if (oldBase && oldBase !== base) giveBack(oldBase);
       if (base) setHidden(base, input.replace === true);
       formCache = null;
       event(actor, input.id ? '양식 수정' : file ? 'PDF 양식 추가' : '양식 추가', name);
@@ -114,6 +125,8 @@ export function office(ctx) {
   }
 
   const setHidden = (key, on) => putSetting('hidden', JSON.stringify([...new Set([...hiddenForms().filter((item) => item !== key), ...(on ? [key] : [])])]));
+  // 대신하던 PDF 양식이 없어지면 기본 양식을 다시 꺼내, 휴가신청 같은 업무가 사라지지 않게 한다.
+  const giveBack = (key) => { if (!get('SELECT 1 FROM custom_forms WHERE base = ? AND active = 1', key)) setHidden(key, false); };
   function toggleBuiltin(actor, input) {
     rights(actor, ['admin']);
     return atomic(() => {
@@ -146,8 +159,7 @@ export function office(ctx) {
       const row = get('SELECT name, base FROM custom_forms WHERE id = ? AND active = 1', id);
       if (!row) throw new Problem('양식을 찾을 수 없습니다.', 404);
       run('UPDATE custom_forms SET active = 0 WHERE id = ?', id);
-      // 대신하던 PDF 양식을 숨기면 기본 양식을 다시 꺼내, 휴가신청 같은 업무가 사라지지 않게 한다.
-      if (row.base && !get('SELECT 1 FROM custom_forms WHERE base = ? AND active = 1', row.base)) setHidden(row.base, false);
+      if (row.base) giveBack(row.base);
       formCache = null;
       event(actor, '양식 숨김', row.name);
       return { ok: true };
@@ -293,7 +305,7 @@ export function office(ctx) {
   }
 
   return {
-    org, options, orgInfo, sealImage, forms, baseOf, cleanBox, saveForm, hideForm, toggleBuiltin, saveFormFile, formFile, saveOffice, saveOptions, listDelegations, saveDelegation, removeDelegation, amountOf, mayDelegate, checkFinal,
+    org, options, orgInfo, sealImage, forms, baseOf, formFamily, cleanBox, saveForm, hideForm, toggleBuiltin, saveFormFile, formFile, saveOffice, saveOptions, listDelegations, saveDelegation, removeDelegation, amountOf, mayDelegate, checkFinal,
     listFolders, saveFolder, rules, setRule, sealDocument, sendDocument,
     catalog: () => ({ forms: forms(), folders: listFolders(), stepKinds, year: yearNow() }),
     audit(actor, page) {

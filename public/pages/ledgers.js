@@ -1,4 +1,4 @@
-import { api, ask, csv, csvButton, day, documentTable, empty, esc, field, formName, forms, heading, href, isRole, money, newLink, notify, option, pager, panel, pathList, qs, refresh, select, state, status, table, tabs, useFilters, user, when, year, yearFilters } from '../core.js';
+import { api, ask, csv, csvButton, day, documentTable, empty, esc, field, formName, forms, heading, href, isRole, knowForms, money, newLink, notify, option, pager, panel, pathList, qs, refresh, select, state, status, table, tabs, useFilters, user, when, year, yearFilters } from '../core.js';
 import { fieldValue } from '../paper.js';
 
 const ledgerNames = { expense: '지출', income: '수입', budget: '예산변경' };
@@ -77,6 +77,7 @@ export async function financePage(content, route) {
     when(active !== 'documents', yearFilters(activeYear, active === 'ledger' ? '<label>거래 구분<select name="kind">' + option('', '전체', route.query.kind) + Object.entries(ledgerNames).map(([key, text]) => option(key, text, route.query.kind)).join('') + '</select></label>' : ''));
   if (active === 'budget') budgetPage(content, data, activeYear, manager);
   if (active === 'ledger') ledgerPage(content, data, activeYear, manager);
+  if (active === 'documents') await knowForms(data.items);
   if (active === 'documents') content.innerHTML += panel('회계 문서', documentTable(data.items) + pager(data, (page) => '#finance/documents?page=' + page), '<a class="quiet-link" href="' + pathList('all', { category: 'finance' }) + '">상세 검색</a>');
   useFilters(content, '#finance/' + active);
 }
@@ -89,6 +90,7 @@ export async function hrPage(content, route) {
   const data = await api(active === 'documents' ? '/documents?' + qs({ category: 'hr', page: route.query.page, form: route.query.form }) : '/leave?' + qs({ year: activeYear }));
   content.innerHTML = heading('인사·휴가', '휴가 현황과 인사 결재 문서를 확인하세요.', '<div class="heading-actions"><a class="button" href="#new/trip">출장신청</a>' + newLink('leave', '휴가신청') + '</div>') + tabs('hr', menus, active, { year: activeYear });
   if (active === 'documents') {
+    await knowForms(data.items);
     content.innerHTML += '<div class="toolbar"><a class="button" href="#hr/documents">전체 양식</a>' + Object.entries(forms()).filter(([, form]) => form.category === 'hr' && form.active !== false).map(([key, form]) => '<a class="button" href="#hr/documents?form=' + key + '">' + esc(form.name) + '</a>').join('') + '</div>' +
       panel(route.query.form ? esc(formName(route.query.form)) : '인사 문서', documentTable(data.items) + pager(data, (page) => '#hr/documents?' + qs({ page, form: route.query.form })), '<a class="quiet-link" href="' + pathList('all', { category: 'hr' }) + '">상세 검색</a>');
     return;
@@ -152,7 +154,7 @@ export async function registerPage(content, route) {
   };
   columns.expired = [...columns.documents.slice(0, 5), ['보존기간', (row) => row.retentionLabel, (row) => row.retentionLabel], ['만료일', (row) => day(row.until), (row) => row.until]];
   const shown = columns[active];
-  const formPicker = '<label>양식<select name="form">' + Object.entries(forms()).map(([key, item]) => option(key, item.name + (item.active === false ? ' (이전)' : ''), form)).join('') + '</select></label>';
+  const formPicker = '<label>양식<select name="form">' + Object.entries(forms()).filter(([, item]) => item.active !== false || !item.custom || !item.next).map(([key, item]) => option(key, item.name + (item.active === false ? ' (숨김)' : ''), form)).join('') + '</select></label>';
   const notes = { expired: '보존기간이 지난 문서입니다. 폐기 여부는 기관의 기록물 규정에 따라 결정하세요. 이 프로그램은 문서를 자동으로 지우지 않습니다.' };
   content.innerHTML = heading('문서대장', '결재가 끝나 등록된 문서를 대장으로 모아 봅니다. 볼 수 있는 문서만 나옵니다.', isRole('admin', 'clerk') ? newLink('incoming', '문서 접수') : '') + tabs('registers', menus, active, { year: activeYear }) +
     when(active !== 'expired', yearFilters(activeYear, active === 'form' ? formPicker : '')) + when(notes[active], '<div class="notice">' + notes[active] + '</div>') +

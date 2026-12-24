@@ -208,7 +208,7 @@ export function ledgers(ctx) {
     documents: "d.status = 'approved' AND d.form <> 'incoming'",
     incoming: "d.form = 'incoming' AND d.number IS NOT NULL",
     outgoing: "d.form = 'outgoing' AND d.status = 'approved'",
-    form: "d.form = $form AND d.status = 'approved'",
+    form: "d.form IN (SELECT value FROM json_each($forms)) AND d.status = 'approved'",
     expired: "d.status = 'approved' AND d.retention GLOB '[0-9]*' AND CAST(strftime('%Y', d.approved, '+9 hours') AS INTEGER) + CAST(d.retention AS INTEGER) < $year"
   };
 
@@ -219,7 +219,7 @@ export function ledgers(ctx) {
     const when = kind === 'incoming' ? 'd.submitted' : 'd.approved';
     if (kind === 'form') {
       if (!Object.hasOwn(ctx.forms(), input.form)) throw new Problem('양식을 선택해 주세요.');
-      args.$form = input.form;
+      args.$forms = JSON.stringify(ctx.formFamily(input.form));
     }
     const period = kind === 'expired' ? '' : ` AND CAST(strftime('%Y', ${when}, '+9 hours') AS INTEGER) = $year`;
     const rows = all(`SELECT d.id, d.number, d.title, d.form, d.category, d.status, d.fields, d.submitted, d.approved, d.retention, d.disclosure, ${ctx.authorColumns},
@@ -230,7 +230,14 @@ export function ledgers(ctx) {
       ${ctx.sourceSql} LEFT JOIN dispatches p ON p.document_id = d.id WHERE (${ctx.participant}${kind === 'incoming' ? " OR $role IN ('admin', 'clerk')" : ''}) AND ${registers[kind]}${period} ORDER BY ${when}, d.id LIMIT 5000`, args);
     return rows.map((row) => {
       const until = /^\d+$/.test(row.retention) && row.approved ? Number(new Date(Date.parse(row.approved) + 9 * 3600000).toISOString().slice(0, 4)) + Number(row.retention) + '-12-31' : '';
-      return { ...row, fields: parse(row.fields, {}), formName: ctx.forms()[row.form]?.name || row.form, retentionLabel: retentionLabel(row.retention), until };
+      let fields = parse(row.fields, {});
+      // 고치기 전 양식으로 쓴 문서는 칸 번호가 다를 수 있어, 이름과 종류가 같은 칸에 맞춰 보여 준다.
+      if (kind === 'form' && row.form !== input.form && ctx.forms()[input.form].custom) {
+        const old = ctx.forms()[row.form].fields;
+        const values = fields;
+        fields = { ...values, ...Object.fromEntries(ctx.forms()[input.form].fields.map((field) => [field.id, values[old.find((item) => item.label === field.label && item.type === field.type)?.id]])) };
+      }
+      return { ...row, fields, formName: ctx.forms()[row.form]?.name || row.form, retentionLabel: retentionLabel(row.retention), until };
     });
   }
 
