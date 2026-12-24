@@ -4,10 +4,10 @@ import { drawBoxes, openPdf, pdfError, place } from '../pdf-view.js';
 import { pdfBoxes } from '../paper.js';
 
 // 처음 놓을 때의 크기(pt). 온앤쿨서명처럼 한 번 누르면 이 크기로, 끌면 끈 크기로 만든다.
-const defaults = { textarea: [220, 60], check: [14, 14], sign: [46, 46], authorSign: [46, 46], date: [92, 18], time: [60, 18], number: [60, 18], days: [50, 18], money: [96, 18], signDate: [70, 14], number_mark: [110, 16] };
+const defaults = { signTable: [198, 62], textarea: [220, 60], check: [14, 14], sign: [46, 46], authorSign: [46, 46], date: [92, 18], time: [60, 18], number: [60, 18], days: [50, 18], money: [96, 18], signDate: [70, 14], number_mark: [110, 16] };
 const inputTypes = ['text', 'textarea', 'date', 'time', 'number', 'money', 'days', 'select', 'check'];
 const autoTypes = ['author', 'department', 'job', 'draftDate', 'title', 'org', 'number', 'doneDate', 'copy'];
-const signTypes = ['authorSign', 'sign', 'signName', 'signDate'];
+const signTypes = ['signTable', 'authorSign', 'sign', 'signName', 'signDate'];
 const clamp = (value, max) => Math.min(max, Math.max(0, value));
 const dated = (item) => item.type === 'date' || ['draftDate', 'doneDate', 'signDate'].includes(item.mark);
 
@@ -127,7 +127,9 @@ async function design(content, source, file, back) {
       ${when(['sign', 'signName', 'signDate'].includes(item.mark), select('who', '누구의 칸인가요', [...jobs.map((job) => ['job:' + job, job]), ...[1, 2, 3, 4, 5, 6].map((order) => ['order:' + order, order + '번째 결재자'])], who) + '<p class="muted">직위로 정하면 결재선에서 그 직위인 사람의 서명이 들어갑니다. 전결로 생략된 칸은 비워 둡니다.</p>')}
       ${when(item.mark === 'copy', select('field', '어떤 칸의 값을 쓸까요', [['', '선택해 주세요'], ...sources().map((row) => [row.value, row.label])], item.field))}
       ${when(dated(item) || (item.mark === 'copy' && sourceOf(item.field)?.type === 'date'), select('format', '날짜 모양', Object.entries(dateFormats), item.box.format || 'dot'))}
-      ${when(!['sign', 'authorSign'].includes(item.mark), '<div class="field-grid">' + select('size', '글자 크기', [7, 8, 9, 10, 11, 12, 14, 16, 18, 20].map((size) => [size, size + 'pt']), item.box.size) + select('align', '맞춤', [['left', '왼쪽'], ['center', '가운데'], ['right', '오른쪽']], item.box.align) + '</div>')}</div>`;
+      ${when(item.mark === 'signTable', '<p class="muted">결재선에 맞춰 칸 수가 정해지고, 결재할 때마다 도장과 날짜가 들어갑니다.</p>')}
+      ${when(item.mark === 'signTable', select('align', '맞춤', [['right', '오른쪽'], ['center', '가운데'], ['left', '왼쪽']], item.box.align))}
+      ${when(!['sign', 'authorSign', 'signTable'].includes(item.mark), '<div class="field-grid">' + select('size', '글자 크기', [7, 8, 9, 10, 11, 12, 14, 16, 18, 20].map((size) => [size, size + 'pt']), item.box.size) + select('align', '맞춤', [['left', '왼쪽'], ['center', '가운데'], ['right', '오른쪽']], item.box.align) + '</div>')}</div>`;
   }
   const paint = () => { paintPalette(); paintBoxes(); paintList(); paintProps(); };
   const pick = (key) => { selected = key; paintBoxes(); paintList(); paintProps(); };
@@ -141,7 +143,7 @@ async function design(content, source, file, back) {
 
   function add(page, box) {
     const base = tool.ref && baseFields().find((item) => item.id === tool.ref);
-    const size = { size: 10, align: tool.mark === 'title' || base || !tool.mark ? 'left' : 'center', format: 'dot' };
+    const size = { size: 10, align: tool.mark === 'signTable' ? 'right' : tool.mark === 'title' || base || !tool.mark ? 'left' : 'center', format: 'dot' };
     const key = makeKey();
     if (tool.mark) items.push({ key, mark: tool.mark, order: tool.mark.startsWith('sign') ? 1 + items.filter((item) => item.mark === tool.mark).length : undefined, field: '', box: { page, ...box, ...size } });
     else if (base) {

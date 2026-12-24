@@ -170,6 +170,9 @@ export const steps = [
   `
   ALTER TABLE documents ADD COLUMN base TEXT NOT NULL DEFAULT '';
   UPDATE documents SET base = form;
+  ALTER TABLE documents ADD COLUMN paper_id INTEGER;
+  ALTER TABLE documents ADD COLUMN paper_sizes TEXT NOT NULL DEFAULT '';
+  ALTER TABLE documents ADD COLUMN paper_layout TEXT NOT NULL DEFAULT '';
   CREATE TABLE form_files (id INTEGER PRIMARY KEY, filename TEXT NOT NULL, data BLOB NOT NULL, sizes TEXT NOT NULL, created TEXT NOT NULL);
   ALTER TABLE custom_forms ADD COLUMN file_id INTEGER REFERENCES form_files(id);
   ALTER TABLE custom_forms ADD COLUMN base TEXT NOT NULL DEFAULT '';

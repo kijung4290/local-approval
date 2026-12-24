@@ -95,7 +95,7 @@ export async function details(content, route) {
   });
   if (doc.pdf) {
     const target = content.querySelector('#pdf-paper');
-    openPdf(target, '/api/forms/file/' + doc.pdf.file).then((viewer) => drawBoxes(viewer, pdfBoxes(doc, office, image)), (error) => pdfError(target, error));
+    openPdf(target, doc.pdf.url).then((viewer) => { viewer.setRoom(doc.pdf.room); drawBoxes(viewer, pdfBoxes(doc, office, image)); }, (error) => pdfError(target, error));
   }
   on('#confirm', () => quick('/documents/' + doc.id + '/confirm', '대결 내용을 확인했습니다.'));
   on('#seal', () => ask('직인 찍기', '찍기', '<p>발신명의 옆에 기관 직인을 찍고, 누가 언제 찍었는지 직인 대장에 남깁니다.</p>', async () => { await api('/documents/' + doc.id + '/seal', 'POST', {}); notify('직인을 찍었습니다.'); refresh(); }));

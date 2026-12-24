@@ -98,3 +98,5 @@
 .pdf-box.pdf-sign small { position: absolute; left: 0; top: 0; font-size: 5.5pt; font-weight: 700; color: #35505c; }
 .pdf-box .sign-empty { color: #9aa5ac; font-size: 8pt; }
 .paper-appendix .paper-body { min-height: 0; }
+.pdf-box.pdf-table { padding: 0; overflow: visible; }
+.pdf-box.pdf-table > span, .sign-svg { display: block; width: 100%; height: 100%; }

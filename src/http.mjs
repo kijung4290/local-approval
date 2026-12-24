@@ -6,7 +6,7 @@ import { extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { application, isLoopback, isPrivate, localAddresses } from './network.mjs';
 import { fileLimit } from './documents.mjs';
-import { pageSizes, pdfLimit } from './pdf.mjs';
+import { pageSizes, paperLimit, pdfLimit } from './pdf.mjs';
 import { Problem, safeName, sha256, sniffPreview, today } from './util.mjs';
 
 const mimes = { '.mjs': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2', '.bcmap': 'application/octet-stream', '.pfb': 'application/octet-stream', '.ttf': 'font/ttf', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
@@ -243,6 +243,11 @@ export async function createWeb({ store, port, publicFolder, tls = null, demo = 
     ['POST', `/documents/${id}/files`, async ({ req, res, actor, ids, query }) => {
       if (!query.name) throw new Problem('파일명을 확인해 주세요.');
       send(res, 201, store.addAttachment(actor, ids[0], query.name, await rawFile(req, fileLimit.bytes)));
+    }],
+    ['POST', `/documents/${id}/paper`, async ({ req, actor, ids, query }) => {
+      if (!query.name) throw new Problem('파일명을 확인해 주세요.');
+      const bytes = await rawFile(req, paperLimit.bytes);
+      return store.setPaper(actor, ids[0], query.name, bytes, await pageSizes(bytes, paperLimit));
     }],
     ['GET', `/documents/${id}/files/${id}`, ({ res, actor, ids, query }) => { sendFile(res, store.attachment(actor, ids[0], ids[1], Number(query.via) || undefined), query.preview === '1'); }],
     ['GET', `/documents/${id}/revisions/${id}/files/${id}`, ({ res, actor, ids, query }) => { sendFile(res, store.getRevision(actor, ids[0], ids[1], ids[2]), query.preview === '1'); }]

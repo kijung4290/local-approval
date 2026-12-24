@@ -39,7 +39,7 @@ const waiting = `(SELECT group_concat(s.name, ', ') FROM steps s WHERE s.documen
 const listColumns = `d.id, d.number, d.title, d.category, d.form, d.status, d.updated, d.created, d.submitted, d.approved, d.urgent, d.held, d.revision, d.stage,
   ${authorColumns}, CASE WHEN d.status = 'pending' THEN ${waiting} END AS waiting,
   CASE WHEN json_valid(d.fields) THEN json_extract(d.fields, '$.amount') END AS amount,
-  (SELECT count(*) FROM attachments a WHERE a.document_id = d.id AND a.id NOT IN (SELECT attachment_id FROM removed_files)) AS files`;
+  (SELECT count(*) FROM attachments a WHERE a.document_id = d.id AND a.id IS NOT d.paper_id AND a.id NOT IN (SELECT attachment_id FROM removed_files)) AS files`;
 const from = ' FROM documents d JOIN users u ON u.id = d.author_id';
 
 export function documents(ctx) {
@@ -163,18 +163,21 @@ export function documents(ctx) {
       if (new Set(people).size !== people.length) throw new Problem('기안자, 결재자, 참조자는 서로 다른 직원을 선택해 주세요.');
       const retention = pick(input.retention ?? old?.retention ?? form.retention, retentions, '보존기간');
       const disclosure = pick(input.disclosure ?? old?.disclosure ?? '비공개', disclosures, '공개 구분');
-      const access = form.category === 'hr' ? 'line' : pick(input.access ?? old?.access ?? 'line', Object.keys(accesses), '열람 범위');
+      // PDF 서류 결재는 업무 구분을 기안자가 고른다. 결재란 자리는 쪽 크기에 대한 비율로 저장한다.
+      const category = form.paper ? pick(input.category ?? old?.category ?? 'general', Object.keys(categories), '업무 구분') : form.category;
+      const layout = form.paper && input.layout ? JSON.stringify({ box: { ...ctx.cleanBox(input.layout.box, 200, '결재란'), align: 'right' }, room: input.layout.room === true }) : old?.paper_layout || '';
+      const access = category === 'hr' ? 'line' : pick(input.access ?? old?.access ?? 'line', Object.keys(accesses), '열람 범위');
       const folder = input.folder_id ? get('SELECT id FROM folders WHERE id = ?', integer(input.folder_id, '문서철'))?.id : null;
       if (input.folder_id && !folder) throw new Problem('문서철을 찾을 수 없습니다.');
       const urgent = input.urgent === true ? 1 : 0;
       const stamp = new Date(Math.max(Date.now(), old ? Date.parse(old.updated) + 1 : 0)).toISOString();
       if (old) {
-        run(`UPDATE documents SET title = ?, body = ?, rich = ?, fields = ?, retention = ?, access = ?, disclosure = ?, folder_id = ?, urgent = ?, updated = ? WHERE id = ?`,
-          title, body, rich, JSON.stringify(fields), retention, access, disclosure, folder, urgent, stamp, id);
+        run(`UPDATE documents SET title = ?, body = ?, rich = ?, fields = ?, retention = ?, category = ?, paper_layout = ?, access = ?, disclosure = ?, folder_id = ?, urgent = ?, updated = ? WHERE id = ?`,
+          title, body, rich, JSON.stringify(fields), retention, category, layout, access, disclosure, folder, urgent, stamp, id);
       } else {
-        id = Number(run(`INSERT INTO documents(author_id, form, base, category, title, body, rich, fields, retention, access, disclosure, folder_id, urgent, status, created, updated)
-          VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)`,
-        actor.id, key, ctx.baseOf(key), form.category, title, body, rich, JSON.stringify(fields), retention, access, disclosure, folder, urgent, stamp, stamp).lastInsertRowid);
+        id = Number(run(`INSERT INTO documents(paper_layout, author_id, form, base, category, title, body, rich, fields, retention, access, disclosure, folder_id, urgent, status, created, updated)
+          VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)`,
+        layout, actor.id, key, ctx.baseOf(key), category, title, body, rich, JSON.stringify(fields), retention, access, disclosure, folder, urgent, stamp, stamp).lastInsertRowid);
       }
       if (JSON.stringify(lineOf(id)) !== JSON.stringify(steps.map(({ id: person, kind }) => ({ id: person, kind })))) {
         run('DELETE FROM steps WHERE document_id = ?', id);
@@ -204,7 +207,14 @@ export function documents(ctx) {
 
   const stepsOf = (id) => all(`SELECT seq, stage, user_id AS id, kind, name, department, job, decision, comment, acted, delegated, actor_id, actor_name, actor_job, sign_id, confirmed
     FROM steps WHERE document_id = ? ORDER BY seq`, id);
-  const filesOf = (id) => all('SELECT id, filename, length(data) AS bytes FROM attachments WHERE document_id = ? AND id NOT IN (SELECT attachment_id FROM removed_files) ORDER BY id', id);
+  // 결재받는 서류(paper) 자체는 붙임 목록에 넣지 않는다.
+  const filesOf = (id) => all('SELECT id, filename, length(data) AS bytes FROM attachments WHERE document_id = ? AND id NOT IN (SELECT attachment_id FROM removed_files) AND id IS NOT (SELECT paper_id FROM documents WHERE id = ?) ORDER BY id', id, id);
+  // 문서의 바탕이 되는 PDF: 기안자가 올린 서류이거나, 관리자가 만든 PDF 양식이다.
+  function pdfOf(doc) {
+    if (!doc.paper_id) return formOf(doc.form)?.pdf || null;
+    const { box, room } = parse(doc.paper_layout, {});
+    return { url: '/api/documents/' + doc.id + '/files/' + doc.paper_id + '?preview=1', sizes: parse(doc.paper_sizes, []), marks: box ? [{ type: 'signTable', ...box }] : [], stamp: true, room: room && box ? box.page : 0, paper: true };
+  }
   // 관련 문서는 그 문서를 결재하는 사람이 근거를 확인하도록 여는 것이다. 참조자나 같은 부서 사람에게까지 열리지는 않는다.
   const linkedVisible = (id, via, actor) => Boolean(via && get('SELECT 1 FROM links WHERE document_id = ? AND linked_id = ?', via, id) && canView(actor, via) &&
     get(`SELECT 1 AS ok${from} WHERE d.id = $id AND (EXISTS(SELECT 1 FROM steps s WHERE s.document_id = d.id AND (s.user_id = $user OR s.actor_id = $user)) OR (d.status = 'pending' AND ${myTurn}))`,
@@ -237,7 +247,7 @@ export function documents(ctx) {
     const involved = own || steps.some((step) => step.id === actor.id || step.actor_id === actor.id);
     return {
       ...doc, rich: parse(doc.rich, null), fields, steps, attachments: filesOf(id),
-      formName: formOf(doc.form)?.name || doc.form, formFields: formOf(doc.form)?.fields || [], pdf: formOf(doc.form)?.pdf || null,
+      formName: formOf(doc.form)?.name || doc.form, formFields: formOf(doc.form)?.fields || [], pdf: pdfOf(doc), isPaper: Boolean(formOf(doc.form)?.paper),
       readers: all('SELECT u.id, u.name, u.department, r.kind, r.read_at FROM readers r JOIN users u ON u.id = r.user_id WHERE r.document_id = ? ORDER BY r.kind DESC, u.name', id),
       dispatch: get('SELECT seal_id, sealed, sealed_by, sent, method, note, sent_by FROM dispatches WHERE document_id = ?', id) || null,
       links: all(`SELECT d.id, d.number, d.title, d.form FROM links l JOIN documents d ON d.id = l.linked_id WHERE l.document_id = ? ORDER BY d.id`, id)
@@ -346,6 +356,11 @@ export function documents(ctx) {
       const old = parse(doc.fields, {});
       const fields = checkFields(actor, doc.form, old, true, old);
       verifyComplete(doc, fields);
+      if (formOf(doc.form).paper) {
+        if (!doc.paper_id) throw new Problem('결재받을 PDF 서류를 올려 주세요.');
+        const { box } = parse(doc.paper_layout, {});
+        if (!box || box.page > parse(doc.paper_sizes, []).length) throw new Problem('결재란 자리를 정해 주세요.');
+      }
       const line = lineOf(id);
       if (!line.some((step) => step.kind === 'approve')) throw new Problem('결재자를 한 명 이상 지정해 주세요.');
       if (line.at(-1).kind !== 'approve') throw new Problem('결재선의 마지막은 협조가 아닌 결재여야 합니다.');
@@ -365,9 +380,10 @@ export function documents(ctx) {
       const submitted = getDocument(actor, id);
       const { title, body, rich, form, formName, formFields, retention, disclosure, author, department, author_position, steps, attachments, revision, category } = submitted;
       run('INSERT INTO revisions VALUES(?, ?, ?, ?)', id, revision, JSON.stringify({
-        title, body, rich, fields, number, form, formName, formFields, category, retention, disclosure, author, department, author_position, steps, readers: submitted.readers, attachments, submitted: stamp
+        title, body, rich, fields, number, form, formName, formFields, category, retention, disclosure, author, department, author_position, steps, readers: submitted.readers, attachments, submitted: stamp,
+        ...(doc.paper_id ? { pdf: { ...submitted.pdf, url: '/api/documents/' + id + '/revisions/' + revision + '/files/' + doc.paper_id + '?preview=1' } } : {})
       }), stamp);
-      for (const file of attachments) run('INSERT INTO revision_files VALUES(?, ?, ?)', id, revision, file.id);
+      for (const file of [...attachments, ...(doc.paper_id ? [{ id: doc.paper_id }] : [])]) run('INSERT INTO revision_files VALUES(?, ?, ?)', id, revision, file.id);
       // 결재자가 연결된 문서를 읽게 되므로, 원래 문서에도 어디에 연결됐는지 남긴다.
       const linkedBy = category === 'hr' ? '인사 문서' : title;
       for (const link of submitted.links) if (!get("SELECT 1 FROM events WHERE document_id = ? AND action = '다른 문서에 연결' AND actor_id = ? AND detail = ?", link.id, actor.id, linkedBy)) event(actor, '다른 문서에 연결', linkedBy, link.id);
@@ -385,7 +401,7 @@ export function documents(ctx) {
       .map((file) => [file.id, file.filename, sha256(file.data)]);
     // PDF 양식은 바탕이 된 PDF가 바뀌지 않았는지도 함께 확인한다. 나머지 양식의 계산 방식은 예전 그대로다.
     const { pdf } = formOf(doc.form) || {};
-    const paper = pdf ? [sha256(ctx.formFile(pdf.file).data), pdf.marks] : [];
+    const paper = doc.paper_id ? [doc.paper_id, doc.paper_layout] : pdf ? [sha256(ctx.formFile(pdf.file).data), pdf.marks] : [];
     return sha256(JSON.stringify([doc.number, doc.form, doc.author_id, doc.title, doc.body, doc.rich, doc.fields, doc.revision, doc.submitted, doc.approved, steps.map(Object.values), files, ...paper]));
   }
 
@@ -582,6 +598,26 @@ export function documents(ctx) {
     });
   }
 
+  function dropFile(fileId) {
+    // 이미 상신한 적이 있는 파일은 상신 원본에 남겨 두고 새 문서에서만 뺀다.
+    if (get('SELECT 1 FROM revision_files WHERE attachment_id = ? LIMIT 1', fileId)) run('INSERT INTO removed_files VALUES(?)', fileId);
+    else run('DELETE FROM attachments WHERE id = ?', fileId);
+  }
+
+  // 결재받을 PDF 서류를 올리거나 바꾼다.
+  function setPaper(actor, id, filename, bytes, sizes) {
+    return atomic(() => {
+      const doc = validateEdit(id, actor);
+      if (!formOf(doc.form)?.paper) throw new Problem('이 양식에는 PDF 서류를 올릴 수 없습니다.');
+      filename = text(cleanFileName(filename), '파일명', 180);
+      const file = Number(run('INSERT INTO attachments(document_id, filename, data) VALUES(?, ?, ?)', id, filename, bytes).lastInsertRowid);
+      run('UPDATE documents SET paper_id = ?, paper_sizes = ? WHERE id = ?', file, JSON.stringify(sizes), id);
+      if (doc.paper_id) dropFile(doc.paper_id);
+      event(actor, doc.paper_id ? '서류 바꿈' : '서류 올림', filename, id);
+      return { id: file, filename, sizes };
+    });
+  }
+
   const liveFile = ' FROM attachments WHERE document_id = ? AND id = ? AND id NOT IN (SELECT attachment_id FROM removed_files)';
   function attachment(actor, id, fileId, via) {
     if (!canView(actor, id) && !linkedVisible(id, via, actor)) throw new Problem('첨부파일을 찾을 수 없습니다.', 404);
@@ -592,12 +628,10 @@ export function documents(ctx) {
 
   function removeAttachment(actor, id, fileId) {
     return atomic(() => {
-      validateEdit(id, actor);
-      const file = get('SELECT filename' + liveFile, id, fileId);
+      const doc = validateEdit(id, actor);
+      const file = fileId === doc.paper_id ? null : get('SELECT filename' + liveFile, id, fileId);
       if (!file) throw new Problem('첨부파일을 찾을 수 없습니다.', 404);
-      // 이미 상신한 적이 있는 첨부는 상신 원본에 남겨 두고 새 문서에서만 뺀다.
-      if (get('SELECT 1 FROM revision_files WHERE attachment_id = ? LIMIT 1', fileId)) run('INSERT INTO removed_files VALUES(?)', fileId);
-      else run('DELETE FROM attachments WHERE id = ?', fileId);
+      dropFile(fileId);
       event(actor, '첨부 삭제', file.filename, id);
       return { ok: true };
     });
@@ -643,6 +677,6 @@ export function documents(ctx) {
 
   return {
     saveDocument, getDocument, openDocument, listing, counts, dashboard, submit, decide, decideMany, confirmReview, circulate, comment, reassign, transferSteps, verify,
-    addAttachment, attachment, removeAttachment, removeDraft, getRevision, getImage, linkable, viewer, participant, sourceSql: from, authorColumns
+    addAttachment, setPaper, attachment, removeAttachment, removeDraft, getRevision, getImage, linkable, viewer, participant, sourceSql: from, authorColumns
   };
 }

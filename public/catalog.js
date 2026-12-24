@@ -15,6 +15,8 @@ const items = field('items', '세부 내역', 'items', false);
 const deputy = field('deputyId', '업무 대행자 (기간 중 결재 대결)', 'person', false);
 
 export const forms = {
+  // 기안자가 올린 PDF 서류에 결재란을 붙여 결재받는다. 업무 구분은 기안할 때 고른다.
+  pdfdoc: { category: 'general', name: 'PDF 서류 결재', retention: '5', paper: true, fields: [] },
   memo: { category: 'general', name: '일반기안', retention: '5', fields: [field('project', '관련 사업', 'text', false)] },
   outgoing: { category: 'general', name: '시행문(공문)', retention: '5', fields: [field('recipient', '수신'), field('via', '경유', 'text', false), field('sender', '발신명의', 'text', false), date],
     template: '1. 귀 기관의 무궁한 발전을 기원합니다.\n2. ' },
@@ -56,10 +58,12 @@ export const customTypes = { text: '한 줄 글', textarea: '여러 줄 글', da
 // PDF 양식에서 저절로 채워지는 칸과 서명 칸
 export const markTypes = {
   author: '기안자 이름', department: '기안자 부서', job: '기안자 직위', draftDate: '기안일', title: '제목', org: '기관명', number: '문서번호', doneDate: '결재 완료일',
-  authorSign: '기안자 서명', sign: '결재자 서명', signName: '결재자 이름', signDate: '결재한 날', copy: '다른 칸 값 다시 쓰기'
+  signTable: '결재란 전체', authorSign: '기안자 서명', sign: '결재자 서명', signName: '결재자 이름', signDate: '결재한 날', copy: '다른 칸 값 다시 쓰기'
 };
 export const dateFormats = { dot: '2026.12.24', kor: '2026년 12월 24일', year: '연도만', month: '월만', day: '일만' };
 // 처리 방식이 문서 모양과 묶여 있어 PDF로 바꿀 수 없는 양식
-export const fixedForms = ['outgoing', 'incoming'];
+export const fixedForms = ['outgoing', 'incoming', 'pdfdoc'];
+// 결재란 자리를 만들 때 첫 쪽을 줄이는 비율. 화면(styles.css의 .with-room)과 출력물이 같은 값을 쓴다.
+export const roomScale = 0.9;
 // 사람 정보가 많은 인사 문서는 열람 범위를 넓힐 수 없다.
 export const defaultAccess = (category) => category === 'general' ? 'department' : 'line';

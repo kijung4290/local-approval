@@ -57,7 +57,7 @@ export async function renderDocument(folder, { doc, org, info, images, paper }) 
       { preferCSSPageSize: true, margins: { top: 0, bottom: 0, left: 0, right: 0 } }));
   }
   const appendix = appendixHtml(doc, office, image);
-  return composePdf(paper, layers, appendix ? await printHtml(folder, pageHtml(doc.title, appendix), a4) : null, doc.title);
+  return composePdf(paper, layers, appendix ? await printHtml(folder, pageHtml(doc.title, appendix), a4) : null, doc.title, doc.pdf.room);
 }
 
 // 결재가 끝난 문서를 PDF와 첨부파일로 풀어 둔다. 프로그램이 없어도 폴더에서 바로 열 수 있다.

@@ -25,7 +25,7 @@ export function office(ctx) {
     const made = Object.fromEntries(all('SELECT f.*, p.sizes FROM custom_forms f LEFT JOIN form_files p ON p.id = f.file_id ORDER BY f.id').map((row) => [
       'c' + row.id, { category: row.category, name: row.name, retention: row.retention, fields: parse(row.fields, []), custom: row.id, active: Boolean(row.active), next: row.next_id ? 'c' + row.next_id : '', base: row.base,
         ...(row.base ? { posting: builtin[row.base].posting } : {}),
-        ...(row.file_id ? { pdf: { file: row.file_id, sizes: parse(row.sizes, []), marks: [], stamp: true, ...parse(row.layout, {}) } } : {}) }
+        ...(row.file_id ? { pdf: { file: row.file_id, url: '/api/forms/file/' + row.file_id, sizes: parse(row.sizes, []), marks: [], stamp: true, ...parse(row.layout, {}) } } : {}) }
     ]));
     // 숨긴 기본 양식은 그 자리를 대신하는 PDF 양식으로 이어 준다.
     const standard = Object.fromEntries(Object.entries(builtin).map(([key, form]) => {
@@ -293,7 +293,7 @@ export function office(ctx) {
   }
 
   return {
-    org, options, orgInfo, sealImage, forms, baseOf, saveForm, hideForm, toggleBuiltin, saveFormFile, formFile, saveOffice, saveOptions, listDelegations, saveDelegation, removeDelegation, amountOf, mayDelegate, checkFinal,
+    org, options, orgInfo, sealImage, forms, baseOf, cleanBox, saveForm, hideForm, toggleBuiltin, saveFormFile, formFile, saveOffice, saveOptions, listDelegations, saveDelegation, removeDelegation, amountOf, mayDelegate, checkFinal,
     listFolders, saveFolder, rules, setRule, sealDocument, sendDocument,
     catalog: () => ({ forms: forms(), folders: listFolders(), stepKinds, year: yearNow() }),
     audit(actor, page) {

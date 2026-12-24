@@ -23,7 +23,7 @@ export async function home(content) {
   const row = (doc) => `<a class="inbox-row" href="${href(doc.id)}">${clay(categoryClay[doc.category])}
     <div class="inbox-copy"><strong>${when(doc.urgent, '<b class="urgent-mark">긴급</b> ')}${esc(doc.title)}</strong><small>${esc([doc.author, formName(doc.form), doc.amount ? money(doc.amount) : ''].filter(Boolean).join(' · '))}</small></div><time>${clock(doc.updated)}</time></a>`;
   const waiting = (doc) => `<a class="inbox-row" href="${href(doc.id)}"><div class="inbox-copy"><strong>${esc(doc.title)}</strong><small>${doc.held ? '보류 · ' + esc(doc.held) : esc(doc.waiting) + ' 차례'}</small></div><time>${clock(doc.updated)}</time></a>`;
-  const shortcuts = ['expense', 'purchase', 'leave', 'trip', 'memo'];
+  const shortcuts = ['pdfdoc', 'expense', 'leave', 'trip', 'memo'].filter((key) => forms()[key].active !== false || forms()[key].next);
   const { tips = {} } = data;
   const guide = [tips.alone && ['#admin/users', '직원 등록', '함께 결재할 직원 계정을 만듭니다. 엑셀에서 붙여 넣을 수 있습니다.'], tips.noFinal && ['#admin/office', '마지막 결재자 직위 정하기', '정하지 않으면 기안자가 짠 결재선 그대로 결재가 끝납니다. 예: 관장'],
     tips.noInfo && ['#admin/office', '기관 정보 입력', '주소·전화·발신명의를 적으면 공문 아래쪽에 들어갑니다.']].filter(Boolean);
@@ -39,7 +39,7 @@ export async function home(content) {
     <div class="overview-grid">
       ${panel('나의 결재 대기', data.inbox.length ? '<div class="inbox-list">' + data.inbox.map(row).join('') + '</div>' : empty('지금 결재할 문서가 없습니다.'), '<a class="quiet-link" href="#list/inbox">전체 보기</a>')}
       <div>${when(data.progress.length, panel('내 문서 진행 상황', '<div class="inbox-list">' + data.progress.map(waiting).join('') + '</div>'))}
-      ${panel('빠른 기안', '<div class="shortcut-list">' + shortcuts.map((key) => `<a href="#new/${key}">${clay(categoryClay[forms()[key].category])}<span><strong>${formName(key)}</strong><small>${categories[forms()[key].category].name}</small></span><span class="shortcut-add" aria-hidden="true">+</span></a>`).join('') + '</div>')}</div>
+      ${panel('빠른 기안', '<div class="shortcut-list">' + shortcuts.map((key) => `<a href="#new/${key}">${clay(key === 'pdfdoc' ? 'approve' : categoryClay[forms()[key].category])}<span><strong>${formName(key)}</strong><small>${key === 'pdfdoc' ? '가진 서류에 결재란 붙이기' : categories[forms()[key].category].name}</small></span><span class="shortcut-add" aria-hidden="true">+</span></a>`).join('') + '</div>')}</div>
     </div>
     ${panel('최근 문서', documentTable(data.recent), '<a class="quiet-link" href="#list/all">전체 문서</a>')}`;
 }

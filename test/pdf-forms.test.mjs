@@ -137,3 +137,86 @@ test('날짜 모양과 1.0 자료 옮기기', () => {
   } finally { store.db.close(); }
   assert.equal(today().length, 10);
 });
+
+const spot = (room = false) => ({ box: { page: 1, x: 0.5, y: 0.02, w: 0.45, h: 0.07 }, room });
+
+test('올린 PDF 서류에 결재란을 붙이고, 결재할 때마다 도장이 하나씩 늘어난다', async (t) => {
+  const { store, staff, finance, manager, director, other } = office(t);
+  const make = (extra = {}) => ({ form: 'pdfdoc', title: '협약서 결재', body: '', fields: {}, steps: line(finance, [other], manager, director), readers: [], layout: spot(), ...extra });
+  const saved = store.saveDocument(staff, make());
+  assert.throws(() => store.submit(staff, saved.id), /PDF 서류를 올려/);
+  const bytes = await sample([{}, {}]);
+  const paper = store.setPaper(staff, saved.id, '협약서.pdf', bytes, await pageSizes(bytes));
+  assert.throws(() => store.setPaper(finance, saved.id, 'x.pdf', bytes, []), { status: 404 });
+  assert.throws(() => store.removeAttachment(staff, saved.id, paper.id), { status: 404 });
+  store.addAttachment(staff, saved.id, '참고.txt', Buffer.from('참고'));
+  let doc = store.submit(staff, saved.id);
+  assert.deepEqual(doc.attachments.map((file) => file.filename), ['참고.txt'], '서류 자체는 붙임에 넣지 않는다');
+  const stamps = () => pdfBoxes(store.getDocument(staff, saved.id), { org: '기관', info: {} }, () => '').find((item) => item.table).html;
+  const count = () => (stamps().match(/도장/g) || []).length;
+  assert.equal(count(), 1, '상신하면 기안자 도장');
+  for (const [index, person] of [finance, other, manager, director].entries()) { doc = act(store, person, doc); assert.equal(count(), index + 2); }
+  assert.equal(doc.status, 'approved');
+  assert.ok(stamps().includes('협조'));
+  assert.equal(appendixHtml(doc, { org: '기관', info: {} }, () => ''), '');
+  assert.equal(store.verify(staff, saved.id).ok, true);
+  store.db.exec("UPDATE documents SET paper_layout = '{}'");
+  assert.equal(store.verify(staff, saved.id).ok, false, '결재란 자리가 바뀌어도 알아낸다');
+});
+
+test('서류는 반려된 뒤 바꿔 올릴 수 있고, 상신했던 원본이 남는다', async (t) => {
+  const { store, staff, manager, admin, hr, other } = office(t);
+  const first = await sample();
+  const input = { form: 'pdfdoc', category: 'hr', title: '인사 서류', body: '', fields: {}, steps: line(manager), readers: [], layout: spot(true), access: 'all' };
+  const { id } = store.saveDocument(staff, input);
+  const old = store.setPaper(staff, id, '가.pdf', first, await pageSizes(first));
+  const sent = store.submit(staff, id);
+  assert.deepEqual([sent.category, sent.access, sent.pdf.room], ['hr', 'line', 1]);
+  assert.throws(() => store.getDocument(admin, id), { status: 404 }, '인사로 고른 서류는 관리자도 볼 수 없다');
+  act(store, manager, sent, 'reject', '다시');
+  const second = await sample([{}, {}]);
+  const next = store.setPaper(staff, id, '나.pdf', second, await pageSizes(second));
+  store.saveDocument(staff, { ...input, layout: { box: { ...spot().box, page: 3 } } }, id);
+  assert.throws(() => store.submit(staff, id), /결재란 자리/);
+  store.saveDocument(staff, input, id);
+  const done = act(store, manager, store.submit(staff, id));
+  assert.ok(done.pdf.url.includes('/files/' + next.id));
+  const before = store.getRevision(staff, id, 1);
+  assert.ok(before.pdf.url.includes('/revisions/1/files/' + old.id));
+  assert.deepEqual(Buffer.from(store.getRevision(staff, id, 1, old.id).data), first);
+  assert.deepEqual(Buffer.from(store.forPdf(id).paper), second);
+  assert.equal(store.getDocument(hr, id).id, id);
+  assert.throws(() => store.attachment(other, id, next.id), { status: 404 });
+});
+
+test('자리를 만들 때는 돌려 저장된 쪽도 보이는 위쪽이 비도록 줄인다', async () => {
+  for (const turn of [0, 90, 180, 270]) for (const crop of [null, [30, 50, 400, 600]]) {
+    const pdf = await PDFDocument.create();
+    const page = pdf.addPage([595, 842]);
+    const at = [130, 260];
+    page.drawText('BODY', { x: at[0], y: at[1], size: 12, font: await pdf.embedFont(StandardFonts.Helvetica) });
+    page.setRotation(degrees(turn));
+    if (crop) page.setCropBox(...crop);
+    const original = Buffer.from(await pdf.save());
+    const where = async (bytes) => {
+      const one = await (await getDocument({ data: new Uint8Array(bytes), verbosity: 0 }).promise).getPage(1);
+      const view = one.getViewport({ scale: 1 });
+      const { transform } = (await one.getTextContent()).items[0];
+      const [x, y] = view.convertToViewportPoint(transform[4], transform[5]);
+      return [x / view.width, y / view.height];
+    };
+    const [x, y] = await where(original);
+    // 함께 얹는 결재란(글자층)은 줄어들지 않고 제자리에 있어야 한다.
+    const [{ w, h }] = await pageSizes(original);
+    const layer = await PDFDocument.create();
+    layer.addPage([w, h]).drawText('SIGN', { x: w * 0.6, y: h * 0.95, size: 8, font: await layer.embedFont(StandardFonts.Helvetica) });
+    const both = await composePdf(original, [await layer.save()], null, '', 1);
+    const one = await (await getDocument({ data: new Uint8Array(both), verbosity: 0 }).promise).getPage(1);
+    const view = one.getViewport({ scale: 1 });
+    const sign = (await one.getTextContent()).items.find((item) => item.str === 'SIGN').transform;
+    const [sx, sy] = view.convertToViewportPoint(sign[4], sign[5]);
+    assert.ok(Math.abs(sx / view.width - 0.6) < 0.003 && Math.abs(sy / view.height - 0.05) < 0.003, turn + '도 결재란 ' + [sx / view.width, sy / view.height]);
+    const [nx, ny] = await where(both);
+    assert.ok(Math.abs(nx - (0.05 + 0.9 * x)) < 0.002 && Math.abs(ny - (0.1 + 0.9 * y)) < 0.002, turn + '도 ' + [x, y, nx, ny]);
+  }
+});

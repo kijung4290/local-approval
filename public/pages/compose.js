@@ -1,7 +1,7 @@
 import { accesses, categories, defaultAccess, disclosures, retentionLabel, retentions, stepKinds } from '../catalog.js';
 import { actionForm, api, ask, categoryClay, check, clay, departments, err, esc, field, fileSize, forms, formName, heading, href, kind, money, notify, option, panel, personOptions, qs, select, state, upload, user, when } from '../core.js';
-import { pdfBoxes } from '../paper.js';
-import { drawBoxes, openPdf, pdfError, place } from '../pdf-view.js';
+import { pdfBoxes, signTableSize, signTableSvg } from '../paper.js';
+import { drawBoxes, findBlank, openPdf, pdfError, place } from '../pdf-view.js';
 import { fromDom, fromHtml, fromPlain, toHtml } from '../rich.js';
 
 const move = (list, from, to) => list.splice(to, 0, ...list.splice(from, 1));
@@ -192,6 +192,144 @@ function dataField(item, previous, form, sources) {
   return field(name, label, value, { type: types[item.type], step: item.type === 'days' ? '0.5' : undefined, min: { days: 0.5, money: 1, number: 0 }[item.type], max: item.type === 'text' ? 400 : undefined });
 }
 
+// PDF 서류 결재: 올린 서류를 바로 뷰어로 보여 주고, 결재선에 맞춘 결재란을 빈 자리에 붙인다.
+function paperStage(stage, form$, doc, line) {
+  let file = null;
+  let has = Boolean(doc?.pdf);
+  let viewer = null;
+  let sizes = [];
+  // 자리는 오른쪽 끝(right)과 위(top)를 기준으로 기억한다. 결재자가 늘면 왼쪽으로 넓어진다.
+  let spot = null;
+  let room = Boolean(doc?.pdf?.room);
+  let slot = null;
+  const pageOf = () => viewer.pages[spot.page - 1];
+  const boxOf = () => {
+    const { width, height } = pageOf();
+    const natural = signTableSize(line().length);
+    // 결재자가 많아도 쪽 너비의 90%를 넘지 않게 줄인다.
+    const scale = Math.min(spot.scale, width * 0.9 / natural.w);
+    const [w, h] = [natural.w * scale / width, natural.h * scale / height];
+    return { page: spot.page, w, h, x: Math.min(Math.max(0, spot.right - w), 1 - w), y: Math.min(Math.max(0, spot.top), 1 - h) };
+  };
+  const layout = () => { if (!viewer || !spot) return doc?.pdf ? { box: doc.pdf.marks[0], room: Boolean(doc.pdf.room) } : undefined; return { box: { ...boxOf(), size: 10, align: 'right' }, room }; };
+
+  function paint() {
+    if (!viewer || !spot) return;
+    viewer.setRoom(room ? spot.page : 0);
+    if (!slot) {
+      slot = document.createElement('div');
+      slot.className = 'sign-slot';
+      slot.tabIndex = 0;
+      slot.setAttribute('role', 'button');
+      slot.setAttribute('aria-label', '결재란. 끌거나 화살표 키로 옮깁니다.');
+    }
+    if (slot.parentElement !== pageOf().layer) pageOf().layer.append(slot);
+    const me = user();
+    slot.innerHTML = signTableSvg({ author_position: me.position, author: me.name, author_sign: me.sign_id, submitted: state.session.today + 'T00:00:00.000Z', status: 'draft', steps: line().map((step) => ({ id: step.id, kind: step.kind, name: step.person?.name, job: step.person?.position })) }, (id) => '/api/images/' + id) + '<i class="grip"></i>';
+    place(slot, boxOf());
+    const roomBox = stage.querySelector('[data-room]');
+    if (roomBox) roomBox.checked = room;
+  }
+
+  // 첫 쪽의 빈 자리를 찾고, 없으면 서류를 조금 줄여 위쪽에 자리를 만든다.
+  async function settle() {
+    const page = viewer.pages[0];
+    const natural = signTableSize(Math.max(3, line().length));
+    const scale = Math.min(1, page.width * 0.6 / natural.w);
+    const [w, h] = [natural.w * scale / page.width, natural.h * scale / page.height];
+    const blank = await findBlank(page, w, h);
+    room = !blank;
+    spot = { page: 1, scale: room ? Math.min(scale, page.height * 0.085 / natural.h) : scale, right: blank ? blank.x + w : 0.95, top: blank ? blank.y : 0.01 };
+    paint();
+    stage.querySelector('.paper-note').textContent = blank ? '빈 자리에 결재란을 붙였습니다. 끌어서 옮길 수 있습니다.' : '빈 자리가 없어 첫 쪽을 조금 줄이고 위쪽에 결재란을 붙였습니다.';
+  }
+
+  async function show(source) {
+    slot = null;
+    stage.innerHTML = '<div id="paper-view"></div>';
+    try {
+      viewer = await openPdf(stage.firstElementChild, source, { note: '<span class="paper-note muted"></span><button type="button" class="button small" data-change>다른 PDF로 바꾸기</button>' });
+    } catch (error) { viewer = null; has = false; file = null; empty(error.message); return; }
+    sizes = viewer.pages.map(({ width, height }) => ({ w: width, h: height }));
+    stage.querySelector('.pdf-bar').insertAdjacentHTML('afterend', `<div class="paper-options">${sizes.length > 1 ? '<label class="check"><span>결재란을 붙일 쪽</span><select data-page>' + sizes.map((_, index) => option(index + 1, index + 1 + '쪽')).join('') + '</select></label>' : ''}<label class="check"><input type="checkbox" data-room><span>서류를 조금 줄여 위쪽에 자리 만들기</span></label><button type="button" class="button small" data-find>빈 자리 다시 찾기</button></div>`);
+    stage.querySelector('[data-change]').addEventListener('click', () => { empty(); });
+    stage.querySelector('[data-find]').addEventListener('click', () => { state.dirty = true; settle(); });
+    stage.querySelector('[data-room]').addEventListener('change', (event) => {
+      room = event.target.checked;
+      const { height } = pageOf();
+      if (room) Object.assign(spot, { top: 0.01, right: 0.95, scale: Math.min(spot.scale, height * 0.085 / 62) });
+      paint();
+    });
+    stage.querySelector('[data-page]')?.addEventListener('change', (event) => { spot.page = Number(event.target.value); paint(); pageOf().node.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+    const saved = !file && doc?.pdf?.marks[0];
+    if (saved) {
+      const { width } = viewer.pages[saved.page - 1];
+      spot = { page: saved.page, right: saved.x + saved.w, top: saved.y, scale: saved.w * width / signTableSize(doc.steps.length).w };
+      if (stage.querySelector('[data-page]')) stage.querySelector('[data-page]').value = saved.page;
+      paint();
+    } else await settle();
+    drag();
+  }
+
+  function drag() {
+    slot.addEventListener('pointerdown', (event) => {
+      if (event.button) return;
+      event.preventDefault();
+      slot.focus({ preventScroll: true });
+      slot.setPointerCapture(event.pointerId);
+      const area = pageOf().layer.getBoundingClientRect();
+      const from = { ...spot };
+      const box = boxOf();
+      const sizing = event.target.classList.contains('grip');
+      const move = (next) => {
+        const [dx, dy] = [(next.clientX - event.clientX) / area.width, (next.clientY - event.clientY) / area.height];
+        if (sizing) spot.scale = Math.min(2.2, Math.max(0.5, from.scale * (box.w - dx) / box.w));
+        else Object.assign(spot, { right: Math.min(1, Math.max(box.w, from.right + dx)), top: Math.min(1 - box.h, Math.max(0, from.top + dy)) });
+        place(slot, boxOf());
+        state.dirty = true;
+      };
+      const stop = () => { slot.removeEventListener('pointermove', move); slot.removeEventListener('pointerup', stop); slot.removeEventListener('pointercancel', stop); };
+      slot.addEventListener('pointermove', move);
+      slot.addEventListener('pointerup', stop);
+      slot.addEventListener('pointercancel', stop);
+    });
+    slot.addEventListener('keydown', (event) => {
+      const by = event.shiftKey ? 0.02 : 0.003;
+      const shift = { ArrowLeft: [-by, 0], ArrowRight: [by, 0], ArrowUp: [0, -by], ArrowDown: [0, by] }[event.key];
+      if (!shift) return;
+      event.preventDefault();
+      const box = boxOf();
+      Object.assign(spot, { right: Math.min(1, Math.max(box.w, spot.right + shift[0])), top: Math.min(1 - box.h, Math.max(0, spot.top + shift[1])) });
+      place(slot, boxOf());
+      state.dirty = true;
+    });
+  }
+
+  function empty(message = '') {
+    const limit = state.session.fileLimit.bytes / 1048576;
+    stage.innerHTML = `<div class="panel-head"><h2>결재받을 서류</h2>${has ? '<button type="button" class="text-button" data-keep>원래 서류로 돌아가기</button>' : ''}</div><div class="panel-fields"><label class="drop big"><img src="/img/icon-document.svg" alt=""><strong>결재받을 PDF 서류를 끌어다 놓으세요</strong><span>${limit}MB, 200쪽까지. 한글·워드 문서는 PDF로 저장해 올려 주세요.</span><input type="file" accept="application/pdf,.pdf"></label><p class="form-error" role="alert">${esc(message)}</p></div>`;
+    const take = async (picked) => {
+      if (!picked) return;
+      if (picked.size > state.session.fileLimit.bytes) { stage.querySelector('.form-error').textContent = 'PDF는 ' + limit + 'MB 이하로 올려 주세요.'; return; }
+      file = picked;
+      has = true;
+      state.dirty = true;
+      if (!form$.elements.title.value.trim()) form$.elements.title.value = picked.name.replace(/\.pdf$/i, '').slice(0, 150);
+      await show(new Uint8Array(await picked.arrayBuffer()));
+    };
+    const drop = stage.querySelector('.drop');
+    drop.querySelector('input').addEventListener('change', (event) => { event.stopPropagation(); take(event.target.files[0]); });
+    drop.addEventListener('dragover', (event) => { event.preventDefault(); drop.classList.add('over'); });
+    drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+    drop.addEventListener('drop', (event) => { event.preventDefault(); drop.classList.remove('over'); take(event.dataTransfer.files[0]); });
+    stage.querySelector('[data-keep]')?.addEventListener('click', async () => show(file ? new Uint8Array(await file.arrayBuffer()) : doc.pdf.url));
+  }
+
+  form$.addEventListener('lines', paint);
+  if (has) show(doc.pdf.url); else empty();
+  return { layout, pending: () => file, saved: () => { file = null; }, ready: () => Boolean(viewer && spot) };
+}
+
 // PDF 위에 입력 칸을 얹는다. 꼭 채울 칸은 노랗게 보이고, [다음 칸]을 누르면 비어 있는 칸으로 옮겨 간다.
 async function fillPdf(stage, form$, form, values, key, sources, line) {
   const viewer = await openPdf(stage, '/api/forms/file/' + form.pdf.file, { note: '<span class="pdf-progress"></span><button type="button" class="button small accent" data-next>다음 칸</button>' });
@@ -231,7 +369,7 @@ async function fillPdf(stage, form$, form, values, key, sources, line) {
   paint();
 }
 
-export const formCards = () => Object.entries(categories).map(([category, item]) => panel(item.name, '<div class="form-cards">' + Object.entries(forms()).filter(([, form]) => form.category === category && form.active !== false).map(([key, form]) =>
+export const formCards = () => Object.entries(categories).map(([category, item]) => panel(item.name, '<div class="form-cards">' + Object.entries(forms()).filter(([, form]) => form.category === category && form.active !== false && !form.paper).map(([key, form]) =>
   `<a href="#new/${key}">${clay(categoryClay[category])}<strong>${esc(form.name)}</strong>${when(form.pdf, '<span class="tag">PDF</span>')}</a>`).join('') + '</div>')).join('');
 
 export async function compose(content, route) {
@@ -240,7 +378,8 @@ export async function compose(content, route) {
   let wanted = route.id || '';
   while (forms()[wanted]?.active === false && forms()[wanted].next) wanted = forms()[wanted].next;
   if (!editing && (!Object.hasOwn(forms(), wanted) || forms()[wanted].active === false)) {
-    content.innerHTML = heading('새 기안', '업무에 맞는 문서 양식을 선택하세요. 필요한 양식은 관리자 설정에서 직접 만들 수 있습니다.') + formCards();
+    content.innerHTML = heading('새 기안', '업무에 맞는 문서 양식을 선택하세요. 필요한 양식은 관리자 설정에서 직접 만들 수 있습니다.') +
+      when(forms().pdfdoc.active !== false, `<a class="make-card wide-card" href="#new/pdfdoc"><img src="/img/icon-approve.svg" alt=""><span><strong>PDF 서류 올려서 결재받기</strong><small>가지고 있는 PDF 서류에 결재란을 붙입니다. 결재할 때마다 그 서류에 도장이 하나씩 찍힙니다.</small></span></a>`) + formCards();
     return;
   }
   const doc = editing ? await api('/documents/' + Number(route.id)) : null;
@@ -279,8 +418,9 @@ export async function compose(content, route) {
           ${panel('문서 내용', `<div class="panel-fields"><div class="form-meta">${kind(form.category)} <strong>${esc(form.name)}</strong>${check('urgent', '긴급 문서', first?.urgent)}</div>
             ${field('title', '제목', first?.title || '', { required: true, max: 150, placeholder: '문서 제목을 입력해 주세요' })}
             ${when(form.pdf && form.fields.some((item) => !item.box), '<p class="muted">아래는 PDF에 자리가 없는 칸입니다. 적은 내용은 결재 처리에 쓰이고, 확인표로 뒤에 붙습니다.</p>')}<div class="field-grid">${form.fields.filter((item) => !item.box).map((item) => dataField(item, values, key, sources)).join('')}</div>
-            ${form.pdf ? `<details class="more-body" ${first?.body ? 'open' : ''}><summary>추가 설명 쓰기 (PDF 뒤 확인표에 들어갑니다)</summary><div id="editor"></div></details>` : '<div class="labelled"><span class="label">본문</span><div id="editor"></div><small class="muted">한글·워드·엑셀의 표를 복사해 붙여 넣을 수 있습니다.</small></div>'}</div>`)}
-          ${when(form.pdf, '<section class="panel" id="pdf-stage"></section>')}
+            ${when(form.paper, select('category', '업무 구분', Object.entries(categories).map(([id, item]) => [id, item.name]), first?.category || 'general') + '<p class="muted">인사를 고르면 결재선·참조자와 인사 담당만 볼 수 있습니다.</p>')}
+            ${form.pdf || form.paper ? `<details class="more-body" ${first?.body ? 'open' : ''}><summary>추가 설명 쓰기 (PDF 뒤 확인표에 들어갑니다)</summary><div id="editor"></div></details>` : '<div class="labelled"><span class="label">본문</span><div id="editor"></div><small class="muted">한글·워드·엑셀의 표를 복사해 붙여 넣을 수 있습니다.</small></div>'}</div>`)}
+          ${when(form.pdf || form.paper, '<section class="panel" id="pdf-stage"></section>')}
           ${panel('첨부파일', `<div class="panel-fields"><label class="drop">파일을 끌어다 놓거나 눌러서 고르세요<input name="files" type="file" multiple></label><small class="muted">파일당 ${limit.bytes / 1048576}MB, 문서당 ${limit.count}개까지</small><div id="files-list"></div></div>`)}
         </div>
         <div class="stack">
@@ -315,7 +455,9 @@ export async function compose(content, route) {
     if (sum != null) amountInput.value = sum || '';
   })]));
   form$.addEventListener('input', () => { state.dirty = true; });
-  if (form.pdf) await fillPdf(find('#pdf-stage'), form$, form, values, key, sources, () => steps.get().map((step) => ({ ...step, person: people.find((item) => item.id === step.id) }))).catch((error) => pdfError(find('#pdf-stage'), error));
+  const linePeople = () => steps.get().map((step) => ({ ...step, person: people.find((item) => item.id === step.id) }));
+  const paper = form.paper ? paperStage(find('#pdf-stage'), form$, doc, linePeople) : null;
+  if (form.pdf) await fillPdf(find('#pdf-stage'), form$, form, values, key, sources, linePeople).catch((error) => pdfError(find('#pdf-stage'), error));
 
   let saved = lines;
   const saveLine = find('#saved-line');
@@ -396,14 +538,19 @@ export async function compose(content, route) {
   actionForm(form$, async (data, submitter) => {
     if (!data.title.trim()) { form$.elements.title.focus(); throw new Error('제목을 입력해 주세요.'); }
     if (submitter?.value === 'submit' && missing.length) { find('#line-warning').scrollIntoView({ block: 'center' }); throw new Error('사용 중지된 결재자가 빠졌습니다. 결재선을 확인해 주세요.'); }
+    if (submitter?.value === 'submit' && paper && !paper.ready()) { find('#pdf-stage').scrollIntoView({ block: 'center' }); throw new Error('결재받을 PDF 서류를 올려 주세요.'); }
     const fields = Object.fromEntries(form.fields.map((item) => [item.id, itemReaders[item.id] ? itemReaders[item.id]() : data['data_' + item.id]]));
     const saving = await api('/documents' + (docId ? '/' + docId : ''), docId ? 'PUT' : 'POST', {
       form: key, title: data.title, rich: body.get(), fields, steps: steps.get(), readers: readers(), links: links.map((link) => link.id), updated,
-      urgent: data.urgent === '1', retention: data.retention, disclosure: data.disclosure, access: data.access, folder_id: data.folder_id || null
+      layout: paper?.layout(), category: data.category, urgent: data.urgent === '1', retention: data.retention, disclosure: data.disclosure, access: data.access, folder_id: data.folder_id || null
     });
     docId = saving.id;
     updated = saving.updated;
     if (!editing) { history.replaceState(null, '', '#edit/' + docId); state.hash = location.hash; }
+    if (paper?.pending()) {
+      await upload('/documents/' + docId + '/paper', paper.pending(), paper.pending().name);
+      paper.saved();
+    }
     while (files.length) {
       attachments.push(await upload('/documents/' + docId + '/files', files[0], files[0].name));
       files.shift();

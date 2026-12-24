@@ -147,7 +147,30 @@ function signerOf(doc, mark) {
 }
 
 // 화면과 인쇄가 같은 모양을 쓰도록 칸의 꾸밈을 한 이름으로 정한다.
-export const boxClass = (box) => ['pdf-box', 'align-' + box.align, box.multiline ? 'multi' : '', box.sign ? 'pdf-sign' : '', box.bold ? 'strong' : '', box.footer ? 'pdf-footer' : ''].filter(Boolean).join(' ');
+export const boxClass = (box) => ['pdf-box', 'align-' + box.align, box.multiline ? 'multi' : '', box.sign ? 'pdf-sign' : '', box.table ? 'pdf-table' : '', box.bold ? 'strong' : '', box.footer ? 'pdf-footer' : ''].filter(Boolean).join(' ');
+
+/** 결재란 한 벌을 SVG로 그린다. 결재할 때마다 그 사람 칸에 도장과 날짜가 들어간다. 단위는 pt. */
+export const signTableSize = (count) => ({ w: 14 + 46 * (count + 1), h: 62 });
+export function signTableSvg(doc, image) {
+  const cells = [
+    { job: doc.author_position || '기안', tag: '기안', name: doc.author, sign: doc.author_sign, signed: Boolean(doc.submitted), date: doc.submitted ? short(doc.submitted) : '' },
+    ...shown(doc).filter((step) => step.decision !== 'skip').map((step) => ({ job: step.job || '', tag: [step.kind === 'agree' ? '협조' : '', ...labels(step)].filter(Boolean).join('·'), name: step.actor_name || step.name, sign: step.sign_id,
+      signed: step.decision === 'approve', rejected: step.decision === 'reject', date: step.acted ? short(step.acted) : '' }))
+  ];
+  const { w, h } = signTableSize(cells.length - 1);
+  const write = (x, y, size, value, extra = '') => {
+    const wide = [...String(value)].reduce((sum, char) => sum + (char.charCodeAt(0) > 0x2e7f ? 1 : 0.56), 0) * size > 42;
+    return `<text x="${x}" y="${y}" font-size="${size}" text-anchor="middle" ${wide ? 'textLength="42" lengthAdjust="spacingAndGlyphs"' : ''} ${extra}>${esc(value)}</text>`;
+  };
+  const body = cells.map((cell, index) => {
+    const left = 14 + 46 * index;
+    const middle = left + 23;
+    const picture = cell.signed ? cell.sign ? `<image href="${esc(image(cell.sign))}" x="${left + 4}" y="17" width="38" height="31" preserveAspectRatio="xMidYMid meet"/>` : stamp(cell.name).replace('<svg class="stamp"', `<svg x="${left + 7.5}" y="16.5" width="31" height="31"`)
+      : cell.rejected ? write(middle, 36, 9, '반려', 'font-weight="700" fill="#b03a2e"') : write(middle, 35, 7.5, cell.name, 'fill="#9aa5ac"');
+    return `<path d="M${left} 0V${h}"/>` + write(middle, 10, 7.5, cell.job, 'font-weight="700"') + picture + (cell.tag ? `<text x="${left + 2}" y="19.5" font-size="5" font-weight="700" fill="#35505c">${esc(cell.tag)}</text>` : '') + write(middle, h - 4, 7, cell.date);
+  }).join('');
+  return `<svg class="sign-svg" viewBox="-0.5 -0.5 ${w + 1} ${h + 1}" preserveAspectRatio="xMaxYMin meet" role="img" aria-label="결재란: ${esc(cells.map((cell) => cell.job + ' ' + cell.name + (cell.signed ? ' 서명' : '')).join(', '))}"><g fill="#111" stroke="none" font-family="'Malgun Gothic','맑은 고딕',sans-serif"><rect width="${w}" height="${h}" fill="#fff"/><g stroke="#333" stroke-width=".7" fill="none"><rect width="${w}" height="${h}"/><path d="M14 14H${w}M14 ${h - 13}H${w}"/></g>${write(7, 28, 7.5, '결', 'font-weight="700"')}${write(7, 42, 7.5, '재', 'font-weight="700"')}${body.replaceAll('<path d=', '<path stroke="#333" stroke-width=".7" d=')}</g></svg>`;
+}
 
 /** PDF 위에 얹을 글자와 서명의 목록. 화면은 이것을 뷰어 위에 놓고, 보관 PC는 같은 자리에 인쇄한다. */
 export function pdfBoxes(doc, office, image) {
@@ -171,7 +194,8 @@ export function pdfBoxes(doc, office, image) {
     if (mark.type === 'copy') {
       const field = doc.formFields.find((item) => item.id === mark.field);
       if (field) put(mark, fieldText(field, mark));
-    } else if (mark.type === 'authorSign') { if (submitted) picture(mark, doc.author, doc.author_sign, []); }
+    } else if (mark.type === 'signTable') boxes.push({ ...mark, table: true, html: signTableSvg(doc, image).replace('xMaxYMin', { left: 'xMinYMin', center: 'xMidYMin' }[mark.align] || 'xMaxYMin') });
+    else if (mark.type === 'authorSign') { if (submitted) picture(mark, doc.author, doc.author_sign, []); }
     else if (['sign', 'signName', 'signDate'].includes(mark.type)) {
       const step = signerOf(doc, mark);
       if (!step || step.decision === 'skip') continue;
@@ -198,7 +222,7 @@ const markImage = (name, sign, image) => mark(name, sign, image);
 export function appendixHtml(doc, office, image) {
   const placed = new Set(doc.pdf.marks.filter((item) => item.type === 'sign').map((item) => signerOf(doc, item)?.seq));
   const signed = shown(doc).filter((step) => step.decision === 'approve');
-  const homeless = signed.filter((step) => !placed.has(step.seq));
+  const homeless = doc.pdf.marks.some((item) => item.type === 'signTable') ? [] : signed.filter((step) => !placed.has(step.seq));
   const copied = new Set(doc.pdf.marks.filter((item) => item.type === 'copy').map((item) => item.field));
   const extra = doc.formFields.filter((field) => !field.box && !copied.has(field.id) && fieldValue(field, doc.fields) !== '');
   const body = (doc.body || '').trim();

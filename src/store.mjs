@@ -118,12 +118,12 @@ export function makeStore(path) {
       const doc = ctx.getDocument(viewer, id, via);
       const image = (key) => key ? get('SELECT mime, data FROM images WHERE id = ?', key) : null;
       return {
-        doc, org: ctx.org(), info: ctx.orgInfo(), paper: doc.pdf ? ctx.formFile(doc.pdf.file).data : null,
+        doc, org: ctx.org(), info: ctx.orgInfo(), paper: doc.paper_id ? get('SELECT data FROM attachments WHERE id = ?', doc.paper_id).data : doc.pdf ? ctx.formFile(doc.pdf.file).data : null,
         images: Object.fromEntries([doc.author_sign, doc.dispatch?.seal_id, ...doc.steps.map((step) => step.sign_id)].filter(Boolean).map((key) => {
           const row = image(key);
           return [key, 'data:' + row.mime + ';base64,' + Buffer.from(row.data).toString('base64')];
         })),
-        files: actor ? [] : all('SELECT filename, data FROM attachments WHERE document_id = ? AND id NOT IN (SELECT attachment_id FROM removed_files) ORDER BY id', id)
+        files: actor ? [] : all('SELECT filename, data FROM attachments WHERE document_id = ? AND id NOT IN (SELECT attachment_id FROM removed_files) AND id IS NOT ? ORDER BY id', id, doc.paper_id)
       };
     }
   });
