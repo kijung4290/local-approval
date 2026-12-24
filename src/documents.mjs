@@ -56,7 +56,7 @@ export function documents(ctx) {
       const name = text(row?.name, at + ' 적요', 100);
       const spec = text(row.spec, at + ' 규격', 100, false);
       const qty = row.qty === '' || row.qty == null ? 1 : Number(row.qty);
-      if (!Number.isFinite(qty) || qty <= 0 || qty > 1e6 || Math.round(qty * 100) !== qty * 100) throw new Problem(at + ' 수량을 확인해 주세요.');
+      if (!Number.isFinite(qty) || qty <= 0 || qty > 1e6 || Math.abs(qty * 100 - Math.round(qty * 100)) > 1e-6) throw new Problem(at + ' 수량을 확인해 주세요.');
       const price = integer(row.price, at + ' 단가', 0);
       return { name, spec, qty, price, amount: Math.round(qty * price) };
     });
@@ -194,10 +194,7 @@ export function documents(ctx) {
         if (target.category === 'hr' && target.author_id !== actor.id) throw new Problem('다른 직원의 인사 문서는 연결할 수 없습니다.', 403);
       }
       run('DELETE FROM links WHERE document_id = ?', id);
-      links.forEach((link) => {
-        run('INSERT INTO links VALUES(?, ?)', id, link);
-        if (!before.has(link)) event(actor, '다른 문서에 연결', title, link);
-      });
+      links.forEach((link) => run('INSERT INTO links VALUES(?, ?)', id, link));
       event(actor, old ? '문서 수정' : '임시저장', '', id);
       return { id, updated: stamp };
     });
@@ -225,8 +222,11 @@ export function documents(ctx) {
   function getDocument(actor, id, via) {
     const direct = canView(actor, id);
     if (!direct && !linkedVisible(id, via, actor)) throw new Problem('문서를 찾을 수 없습니다.', 404);
-    const doc = get(`SELECT d.*, ${authorColumns}, u.sign_id AS author_sign, (SELECT year || ' ' || name FROM folders WHERE id = d.folder_id) AS folder` + from + ' WHERE d.id = ?', id);
-    const steps = stepsOf(id);
+    const doc = get(`SELECT d.*, ${authorColumns}, CASE WHEN d.submitted IS NULL THEN u.sign_id ELSE d.sign_id END AS author_sign, (SELECT year || ' ' || name FROM folders WHERE id = d.folder_id) AS folder` + from + ' WHERE d.id = ?', id);
+    const steps = stepsOf(id).map((step) => {
+      const away = doc.status === 'pending' && step.stage === doc.stage && !step.decision ? ctx.absentNow(step.id) : null;
+      return away ? { ...step, away: { until: away.end, deputy: away.deputy_id === doc.author_id ? '' : away.deputy } } : step;
+    });
     const fields = parse(doc.fields, {});
     const turn = direct ? turnOf(actor, doc, steps) : null;
     const lastStage = steps.at(-1)?.stage;
@@ -247,8 +247,8 @@ export function documents(ctx) {
         events: all('SELECT id, actor_name, action, detail, created FROM events WHERE document_id = ? ORDER BY id DESC', id),
         versions: own ? all('SELECT revision, created FROM revisions WHERE document_id = ? ORDER BY revision DESC', id) : [],
         turn: turn && {
-          seq: turn.seq, kind: turn.kind, proxyFor: turn.proxy ? turn.name + ' ' + turn.job : '', last: turn.stage === lastStage, canReturn: doc.stage > 1,
-          canFinalize: turn.kind === 'approve' && turn.stage < lastStage && ctx.mayDelegate(doc.form, turn.job, fields.amount ?? NaN)
+          seq: turn.seq, kind: turn.kind, proxyFor: turn.proxy ? turn.name + ' ' + turn.job : '', last: turn.stage === lastStage, canReturn: doc.stage > 1 && steps.every((step) => step.stage !== doc.stage - 1 || ctx.user(step.id).active),
+          canFinalize: turn.kind === 'approve' && turn.stage < lastStage && ctx.mayDelegate(doc.form, turn.job, ctx.amountOf(doc.form, fields))
         },
         canEdit: own && editable.has(doc.status),
         canRecall: own && doc.status === 'pending',
@@ -326,14 +326,12 @@ export function documents(ctx) {
     }
   }
 
-  function askStage(actor, doc, stage) {
-    const people = all('SELECT user_id AS id, name FROM steps WHERE document_id = ? AND stage = ? AND decision IS NULL', doc.id, stage);
-    for (const person of people) {
-      const away = ctx.absentNow(person.id);
-      notify([person.id], doc, 'request', '결재 요청');
-      if (away && away.deputy_id !== doc.author_id) notify([away.deputy_id], doc, 'request', person.name + ' 님 대결 요청');
-    }
+  function askPerson(doc, person) {
+    const away = ctx.absentNow(person.id);
+    notify([person.id], doc, 'request', '결재 요청');
+    if (away && away.deputy_id !== doc.author_id) notify([away.deputy_id], doc, 'request', person.name + ' 님 대결 요청');
   }
+  const askStage = (doc, stage) => all('SELECT user_id AS id, name FROM steps WHERE document_id = ? AND stage = ? AND decision IS NULL', doc.id, stage).forEach((person) => askPerson(doc, person));
 
   function submit(actor, id, updated) {
     return atomic(() => {
@@ -346,7 +344,7 @@ export function documents(ctx) {
       if (!line.some((step) => step.kind === 'approve')) throw new Problem('결재자를 한 명 이상 지정해 주세요.');
       if (line.at(-1).kind !== 'approve') throw new Problem('결재선의 마지막은 협조가 아닌 결재여야 합니다.');
       ctx.activeIds(line.map((step) => step.id), '결재선', 15);
-      ctx.checkFinal(doc.form, ctx.user(line.at(-1).id).position, fields.amount ?? NaN);
+      ctx.checkFinal(doc.form, ctx.user(line.at(-1).id).position, ctx.amountOf(doc.form, fields), actor.position);
       const readers = ctx.activeIds(all('SELECT user_id FROM readers WHERE document_id = ?', id).map((row) => row.user_id), '참조자', 100);
       ctx.checkPosting(doc, fields);
       const number = doc.number || (doc.form === 'incoming' || ctx.options().numberAt === 'submit' ? issueNumber(doc, actor) : null);
@@ -357,15 +355,18 @@ export function documents(ctx) {
         run('INSERT INTO steps(document_id, seq, stage, user_id, kind, name, department, job) VALUES(?, ?, ?, ?, ?, ?, ?, ?)', id, index + 1, step.stage, step.id, step.kind, person.name, person.department, person.position);
       });
       run(`UPDATE documents SET number = ?, status = 'pending', stage = 1, revision = revision + 1, submitted = ?, updated = ?, fields = ?, held = '',
-        author_name = ?, author_department = ?, author_job = ? WHERE id = ?`, number, stamp, stamp, JSON.stringify(fields), actor.name, actor.department, actor.position, id);
+        author_name = ?, author_department = ?, author_job = ?, sign_id = ? WHERE id = ?`, number, stamp, stamp, JSON.stringify(fields), actor.name, actor.department, actor.position, ctx.user(actor.id).sign_id, id);
       const submitted = getDocument(actor, id);
       const { title, body, rich, form, formName, formFields, retention, disclosure, author, department, author_position, steps, attachments, revision, category } = submitted;
       run('INSERT INTO revisions VALUES(?, ?, ?, ?)', id, revision, JSON.stringify({
         title, body, rich, fields, number, form, formName, formFields, category, retention, disclosure, author, department, author_position, steps, readers: submitted.readers, attachments, submitted: stamp
       }), stamp);
       for (const file of attachments) run('INSERT INTO revision_files VALUES(?, ?, ?)', id, revision, file.id);
+      // 결재자가 연결된 문서를 읽게 되므로, 원래 문서에도 어디에 연결됐는지 남긴다.
+      const linkedBy = category === 'hr' ? '인사 문서' : title;
+      for (const link of submitted.links) if (!get("SELECT 1 FROM events WHERE document_id = ? AND action = '다른 문서에 연결' AND actor_id = ? AND detail = ?", link.id, actor.id, linkedBy)) event(actor, '다른 문서에 연결', linkedBy, link.id);
       event(actor, doc.revision ? '재상신' : '상신', steps.map((step) => step.name + (step.kind === 'agree' ? '(협조)' : '')).join(' → '), id);
-      askStage(actor, submitted, 1);
+      askStage(submitted, 1);
       notify(readers, submitted, 'ref', '참조 문서');
       return getDocument(actor, id);
     });
@@ -408,7 +409,7 @@ export function documents(ctx) {
       if (action === 'recall' ? !doc.canRecall : !turn) throw new Problem('현재 문서 상태에서는 이 작업을 할 수 없습니다.', 409);
       if (input.revision !== doc.revision || input.stage !== doc.stage) throw new Problem('결재 단계가 바뀌었습니다. 문서를 다시 열어 주세요.', 409);
       if (action === 'finalize' && !turn.canFinalize) throw new Problem('위임전결 규정에 없는 문서입니다.', 403);
-      if (action === 'return' && !turn.canReturn) throw new Problem('첫 단계에서는 기안자에게 반려해 주세요.', 409);
+      if (action === 'return' && !turn.canReturn) throw new Problem(doc.stage > 1 ? '앞 단계에 사용 중지된 결재자가 있어 되돌릴 수 없습니다. 기안자에게 반려하거나 관리자에게 결재자 변경을 요청해 주세요.' : '첫 단계에서는 기안자에게 반려해 주세요.', 409);
       if (action !== 'recall' && ctx.options().approvalPassword && !ctx.checkPassword(actor, input.password)) throw new Problem('결재 비밀번호를 확인해 주세요.', 403);
       const comment = text(input.comment, '의견', 2000, ['reject', 'return', 'hold'].includes(action));
       const stamp = now();
@@ -433,13 +434,13 @@ export function documents(ctx) {
           WHERE document_id = ? AND stage IN (?, ?)`, id, previous, doc.stage);
         run("UPDATE documents SET stage = ?, updated = ?, held = '' WHERE id = ?", previous, stamp, id);
         event(actor, '이전 단계로 반려', note, id);
-        askStage(actor, doc, previous);
+        askStage(doc, previous);
         return { id, status: 'pending' };
       }
       const self = ctx.user(actor.id);
       // 마지막 결재자가 전결 규정에 있는 직위이면 전결로 표시한다(최고 결재권자가 아니라는 뜻).
       const delegated = action === 'finalize' || (action === 'approve' && turn.last && turn.kind === 'approve' &&
-        ctx.mayDelegate(doc.form, doc.steps[turn.seq - 1].job, doc.fields.amount ?? NaN)) ? 1 : 0;
+        ctx.mayDelegate(doc.form, doc.steps[turn.seq - 1].job, ctx.amountOf(doc.form, doc.fields))) ? 1 : 0;
       run(`UPDATE steps SET decision = ?, comment = ?, acted = ?, delegated = ?, actor_id = ?, actor_name = ?, actor_job = ?, sign_id = ? WHERE document_id = ? AND seq = ?`,
         action === 'reject' ? 'reject' : 'approve', comment, stamp, delegated, actor.id, self.name, self.position, self.sign_id, id, turn.seq);
       if (action === 'reject') {
@@ -456,8 +457,10 @@ export function documents(ctx) {
       if (proxied) notify([doc.steps[turn.seq - 1].id], doc, 'review', '대결 처리됨 · 확인 필요');
       if (final) complete(actor, doc, stamp);
       else {
-        run("UPDATE documents SET stage = ?, updated = ?, held = '' WHERE id = ?", open ? doc.stage : doc.stage + 1, stamp, id);
-        if (!open) askStage(actor, doc, doc.stage + 1);
+        // 함께 검토하는 다른 협조자가 보류해 둔 것은 그대로 둔다.
+        const held = open && !doc.held.startsWith(self.name + ': ') ? doc.held : '';
+        run('UPDATE documents SET stage = ?, updated = ?, held = ? WHERE id = ?', open ? doc.stage : doc.stage + 1, stamp, held, id);
+        if (!open) askStage(doc, doc.stage + 1);
       }
       // 대결자는 처리한 뒤에도 문서를 볼 수 있으므로 결과를 그대로 돌려준다.
       return getDocument(actor, id);
@@ -531,7 +534,8 @@ export function documents(ctx) {
       run('DELETE FROM readers WHERE document_id = ? AND user_id = ?', id, person.id);
       run('UPDATE steps SET user_id = ?, name = ?, department = ?, job = ? WHERE document_id = ? AND seq = ?', person.id, person.name, person.department, person.position, id, step.seq);
       event(actor, '결재자 변경', step.name + ' → ' + person.name + ' · ' + reason, id);
-      if (step.stage === doc.stage) notify([person.id], doc, 'request', '결재 요청');
+      if (doc.held.startsWith(step.name + ': ')) run("UPDATE documents SET held = '' WHERE id = ?", id);
+      if (step.stage === doc.stage) askPerson(doc, person);
       return { ok: true };
     });
   }
@@ -618,7 +622,7 @@ export function documents(ctx) {
   function getImage(actor, id) {
     const image = get('SELECT * FROM images WHERE id = ?', id);
     const used = image && (image.user_id === actor.id || actor.role === 'admin' || get('SELECT 1 AS ok' + from + ` WHERE ${participant} AND (
-      EXISTS(SELECT 1 FROM steps s WHERE s.document_id = d.id AND s.sign_id = $image) OR EXISTS(SELECT 1 FROM dispatches p WHERE p.document_id = d.id AND p.seal_id = $image) OR u.sign_id = $image) LIMIT 1`,
+      EXISTS(SELECT 1 FROM steps s WHERE s.document_id = d.id AND s.sign_id = $image) OR EXISTS(SELECT 1 FROM dispatches p WHERE p.document_id = d.id AND p.seal_id = $image) OR d.sign_id = $image) LIMIT 1`,
     { ...viewer(actor), $image: id }));
     if (!used) throw new Problem('그림을 찾을 수 없습니다.', 404);
     return image;

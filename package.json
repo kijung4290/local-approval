@@ -7,7 +7,9 @@
   "private": true,
   "type": "module",
   "main": "electron/main.mjs",
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "app": "electron .",
     "start": "node --no-warnings server.mjs",
@@ -21,5 +23,10 @@
   "devDependencies": {
     "electron": "45.0.0",
     "electron-builder": "26.18.0"
+  },
+  "overrides": {
+    "electron-updater": {
+      "semver": "7.8.6"
+    }
   }
 }

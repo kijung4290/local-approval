@@ -1,4 +1,4 @@
-import { constants, createReadStream, existsSync } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readdir, rename, rmdir, stat, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,7 +33,9 @@ export async function restoreBackup(file, folder) {
   await mkdir(folder, { recursive: true });
   const target = join(folder, databaseName);
   if (existsSync(target)) throw new Error('이 폴더에는 이미 결재 자료가 있습니다. 빈 폴더를 선택해 주세요.');
-  await copyFile(file, target, constants.COPYFILE_EXCL);
+  // 파일을 그냥 복사하면 옆에 있는 -wal 파일의 최근 문서가 빠진다. SQLite의 백업 기능으로 합쳐서 옮긴다.
+  const source = new DatabaseSync(file, { readOnly: true });
+  try { await backup(source, target); } finally { source.close(); }
   const restored = new DatabaseSync(target);
   try { restored.exec('DELETE FROM sessions'); } finally { restored.close(); }
 }
@@ -45,9 +47,11 @@ async function writeCopy(store, path) {
 }
 
 /** 결재 자료를 보관하는 PC에서 돌아가는 서버 한 벌. Electron 앱과 명령줄이 함께 쓴다. */
-export async function startHost({ folder, port, lan = false, demo = false, version = '', extraBackup = () => '', onProblem = console.error }) {
-  await mkdir(folder, { recursive: true });
+export async function startHost({ folder, port, lan = false, demo = false, mustExist = false, version = '', extraBackup = () => '', onProblem = console.error }) {
   const database = join(folder, databaseName);
+  // 쓰던 보관 PC에서 자료 파일이 사라졌다면, 빈 기관으로 새로 시작하지 않고 멈춰서 알린다.
+  if (mustExist && !existsSync(database)) throw new Error('결재 자료 파일을 찾을 수 없습니다. 폴더를 옮기거나 지웠는지 확인해 주세요.');
+  await mkdir(folder, { recursive: true });
   const backups = join(folder, 'backups');
   // 새 버전이 자료 구조를 바꾸기 전에, 바꾸기 전 모습을 따로 남겨 둔다.
   if (existsSync(database)) {
@@ -101,12 +105,13 @@ export async function startHost({ folder, port, lan = false, demo = false, versi
         await writeCopy(store, part);
         await rename(part, result.path);
       }
-      const old = (await readdir(backups)).filter((item) => backupName.test(item)).sort().slice(0, -14);
-      for (const item of old) await unlink(join(backups, item));
+      const prune = async (place, keep) => { for (const item of (await readdir(place)).filter((entry) => backupName.test(entry)).sort().slice(0, -keep)) await unlink(join(place, item)); };
+      await prune(backups, 14);
       const extra = extraBackup();
       if (extra && existsSync(extra) && (force || !existsSync(join(extra, name)))) {
         await copyFile(result.path, join(extra, name));
         result.extra = join(extra, name);
+        await prune(extra, 30);
       }
       return result;
     })().finally(() => { working = null; });

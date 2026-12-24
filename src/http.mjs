@@ -34,7 +34,7 @@ export async function createWeb({ store, port, publicFolder, tls = null, demo = 
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...headers });
     res.end(JSON.stringify(payload));
   };
-  const sessionCookie = (token) => cookie + '=' + token + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + (token ? 36000 : 0) + (tls ? '; Secure' : '');
+  const sessionCookie = (token) => cookie + '=' + token + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + (token ? 43200 : 0) + (tls ? '; Secure' : '');
 
   async function body(req, limit) {
     const tooBig = () => new Problem('전송 크기가 제한을 넘었습니다.', 413);
@@ -112,6 +112,7 @@ export async function createWeb({ store, port, publicFolder, tls = null, demo = 
     const mine = streams.get(actor.id);
     if (mine.size >= 8) mine.values().next().value.end();
     mine.add(res);
+    res.fromOther = !isLoopback(req.socket.remoteAddress);
     res.on('close', () => { mine.delete(res); if (!mine.size) streams.delete(actor.id); });
   }
 
@@ -206,6 +207,8 @@ export async function createWeb({ store, port, publicFolder, tls = null, demo = 
     const key = req.method + ' ' + path;
     const token = (req.headers.cookie || '').split(';').map((part) => part.trim()).find((part) => part.startsWith(cookie + '='))?.slice(cookie.length + 1);
     const actor = store.actorFor(token);
+    // 알림이 저절로 다시 불러오는 요청은 '사용 중'으로 치지 않는다.
+    if (actor && !['/api/counts', '/api/notices', '/api/stream', '/api/session'].includes(path) && store.touchSession(token)) res.setHeader('Set-Cookie', sessionCookie(token));
     if (key === 'GET /api/session') return send(res, 200, sessionInfo(actor));
     if (key === 'POST /api/setup') {
       // 첫 관리자는 보관 PC 앞에 있는 사람만 만들 수 있다.
@@ -265,8 +268,8 @@ export async function createWeb({ store, port, publicFolder, tls = null, demo = 
   Object.assign(server, { maxConnections: 500, headersTimeout: 15000, requestTimeout: 180000 });
   return {
     server,
-    // 자동 업데이트가 사용 중에 다시 시작하지 않도록 접속 중인 화면 수를 알려 준다.
-    watching: () => [...streams.values()].reduce((sum, set) => sum + set.size, 0),
+    // 자동 업데이트나 종료가 다른 직원을 끊지 않도록, 다른 PC에서 열어 둔 화면 수를 센다.
+    watching: () => [...streams.values()].reduce((sum, set) => sum + [...set].filter((res) => res.fromOther).length, 0),
     close() {
       clearInterval(heartbeat);
       stopNotices();

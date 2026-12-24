@@ -1,5 +1,5 @@
 import { retentionLabel, sendMethods, stepKinds } from '../catalog.js';
-import { actionForm, api, ask, clock, day, empty, err, esc, field, fileSize, formName, heading, href, isRole, modal, notify, panel, personOptions, qs, refresh, select, shell, state, status, user, when } from '../core.js';
+import { actionForm, api, ask, clock, day, empty, err, esc, field, fileSize, formName, heading, href, modal, notify, panel, personOptions, qs, refresh, select, shell, state, status, user, when } from '../core.js';
 import { paperHtml } from '../paper.js';
 import { peoplePicker } from './compose.js';
 import { passwordField } from './lists.js';
@@ -13,7 +13,8 @@ function lineView(doc) {
     const current = doc.status === 'pending' && doc.stage === step.stage && !step.decision;
     const label = step.decision === 'approve' && step.kind === 'agree' ? '협조' : step.decision === 'approve' && step.delegated ? '전결' : names[step.decision] || (current ? '처리할 차례' : '예정');
     const proxy = step.actor_id && step.actor_id !== step.id ? '<small class="proxy">대결 ' + esc(step.actor_job + ' ' + step.actor_name) + (step.confirmed ? ' · 사후 확인 ' + clock(step.confirmed) : ' · 사후 확인 전') + '</small>' : '';
-    return `<li class="${step.decision || (current ? 'active' : '')}"><span class="step-num">${step.stage}</span><div><strong>${esc(step.name)}</strong> <span class="step-kind">${stepKinds[step.kind]}</span><small>${esc(step.department)} · ${esc(step.job)}</small>${proxy}
+    const away = step.away ? '<small class="proxy">부재 중 (' + day(step.away.until) + '까지) · ' + (step.away.deputy ? esc(step.away.deputy) + ' 님이 대결할 수 있습니다' : '대결할 수 있는 직원이 없습니다. 급하면 관리자에게 결재자 변경을 요청하세요') + '</small>' : '';
+    return `<li class="${step.decision || (current ? 'active' : '')}"><span class="step-num">${step.stage}</span><div><strong>${esc(step.name)}</strong> <span class="step-kind">${stepKinds[step.kind]}</span><small>${esc(step.department)} · ${esc(step.job)}</small>${proxy}${away}
       ${when(step.acted && step.decision !== 'skip', '<small>' + clock(step.acted) + '</small>')}${when(step.comment, '<p>' + esc(step.comment) + '</p>')}</div><span class="step-state">${label}${when(doc.canReassign && !step.decision, ' <button type="button" class="text-button" data-reassign="' + step.seq + '">변경</button>')}</span></li>`;
   }).join('')}</ol>`;
 }
@@ -52,7 +53,7 @@ export async function details(content, route) {
   const [doc, office] = await Promise.all([api(base.slice(4) + (route.query.via ? '?' + qs({ via: route.query.via }) : '')), api('/office')]);
   const { turn } = doc;
   const action = (name, label, className = '') => `<button class="button ${className}" type="button" data-action="${name}">${label}</button>`;
-  const more = [doc.canCopy && `<a class="button" href="#new/${doc.form}?copy=${doc.id}">복사해서 새 기안</a>`, doc.status === 'approved' && doc.form === 'purchase' && isRole('admin', 'finance', 'staff', 'clerk', 'hr') && `<a class="button" href="#new/expense?from=${doc.id}">지출결의 작성</a>`,
+  const more = [doc.canCopy && !doc.via && `<a class="button" href="#new/${doc.form}?copy=${doc.id}">복사해서 새 기안</a>`, doc.status === 'approved' && doc.form === 'purchase' && !doc.via && `<a class="button" href="#new/expense?from=${doc.id}">지출결의 작성</a>`,
     doc.status === 'approved' && doc.form === 'trip' && doc.author_id === user().id && `<a class="button" href="#new/tripReport?from=${doc.id}">출장복명 작성</a>`].filter(Boolean).join('');
   const controls = `<div class="heading-actions">
     ${when(doc.canEdit, '<a class="button primary" href="#edit/' + doc.id + '">편집·상신</a>')}

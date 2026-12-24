@@ -1,10 +1,11 @@
 import { app, BrowserWindow, Menu, Notification, Tray, dialog, ipcMain, nativeImage, powerMonitor, powerSaveBlocker, session, shell } from 'electron';
 import { X509Certificate } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { request } from 'node:https';
 import { createServer } from 'node:net';
 import { hostname } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, parse, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkBackup, databaseName, restoreBackup, startHost } from '../src/host.mjs';
 import { application, findHosts, isPrivate } from '../src/network.mjs';
@@ -137,9 +138,9 @@ function stopHost() {
   demo = false;
 }
 
-async function runHost(hidden) {
+async function runHost(hidden, fresh = false) {
   const { folder, port, lan, keepAwake } = config.get();
-  host = await startHost({ folder, port, lan, version: app.getVersion(), extraBackup: () => config.get().extraBackup, onProblem: problem });
+  host = await startHost({ folder, port, lan, mustExist: !fresh, version: app.getVersion(), extraBackup: () => config.get().extraBackup, onProblem: problem });
   base = host.address;
   trusted = host.tls?.fingerprint || '';
   archive = startArchive({ store: host.store, folder, onProblem: problem });
@@ -198,10 +199,21 @@ async function reconnect() {
     // 찾기 응답은 누구나 흉내 낼 수 있으므로, 직접 연결해 인증서를 확인한 주소만 쓴다.
     for (const item of (await findHosts(1500, true)).filter((entry) => entry.fingerprint === target.fingerprint).slice(0, 10)) if (await same(item.address, item.port)) { found = item; break; }
   }
-  if (!found) { retryTimer = setTimeout(reconnect, 10000); return false; }
+  // 문서를 쓰는 중이면 화면을 바꾸지 않고 기다린다.
+  if (!found || await composing()) { retryTimer = setTimeout(reconnect, 10000); return false; }
   if (found.address !== target.address || found.port !== target.port) config.set({ host: { ...target, address: found.address, port: found.port } });
   await runClient(false);
   return true;
+}
+
+// 열어 둔 화면은 보관 PC의 주소가 바뀐 것을 스스로 알 수 없으므로, 1분마다 살펴보고 두 번 이어서 실패하면 새 주소를 찾는다.
+let missed = 0;
+async function watchHost() {
+  const { mode, host: target } = config.get();
+  if (mode !== 'client' || !base || !win || win.isDestroyed() || !win.webContents.getURL().startsWith(base)) return;
+  const alive = await probe(target.address, target.port).then((item) => item.fingerprint === target.fingerprint, () => false);
+  missed = alive ? 0 : missed + 1;
+  if (missed >= 2) { missed = 0; await reconnect(); }
 }
 
 /* ---------- 트레이 ---------- */
@@ -232,7 +244,7 @@ function openFolder(kind) {
 }
 
 function quit() {
-  if (config.get().mode === 'host' && config.get().lan && host && !demo && host.web.watching() > 1) {
+  if (config.get().mode === 'host' && config.get().lan && host && !demo && host.web.watching() > 0) {
     const go = dialog.showMessageBoxSync({ type: 'warning', title, message: '다른 직원이 접속해 있습니다.', detail: '보관 PC에서 전자결재를 끝내면 모든 직원이 결재를 볼 수 없습니다.', buttons: ['계속 실행', '그래도 종료'], defaultId: 0, cancelId: 0 });
     if (go !== 1) return;
   }
@@ -272,7 +284,7 @@ const composing = async () => { try { return Boolean(win && !win.isDestroyed() &
 // 자리를 20분 넘게 비웠고 다른 직원도 쓰지 않을 때 조용히 새 버전으로 바꾼다. 보관 PC는 늘 켜져 있어 종료할 때만 설치하면 업데이트가 미뤄지기 때문이다.
 async function updateWhenIdle() {
   if (updates?.state().phase !== 'ready' || powerMonitor.getSystemIdleTime() < 20 * 60) return;
-  const others = host ? host.web.watching() > 1 : false;
+  const others = host ? host.web.watching() > 0 : false;
   if ((others && new Date().getHours() >= 5) || await composing()) return;
   log('쉬는 시간에 새 버전 설치');
   config.set({ quietStart: !win?.isVisible() });
@@ -294,8 +306,22 @@ const target = (value) => {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('포트 번호를 확인해 주세요.');
   return { address: value.address, port };
 };
-const risky = (folder) => folder.startsWith('\\\\') ? '네트워크 공유 폴더에는 자료를 안전하게 보관할 수 없습니다. 이 PC의 디스크를 선택해 주세요.'
-  : /\\(OneDrive|Dropbox|Google ?Drive|네이버|MYBOX)/i.test(folder) ? '클라우드와 동기화되는 폴더에서는 자료가 깨질 수 있습니다. 다른 폴더를 선택해 주세요.' : '';
+const inside = (parent, child) => { const path = relative(parent, child); return !path || (!path.startsWith('..') && !isAbsolute(path)); };
+// 드라이브 문자만으로는 네트워크·클라우드 드라이브인지 알 수 없어 윈도우에 물어본다.
+const driveOf = (folder) => new Promise((done) => {
+  const letter = /^[a-z]:/i.exec(parse(folder).root)?.[0];
+  if (!letter) { done(''); return; }
+  execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$d = [System.IO.DriveInfo]::new('${letter}'); [Console]::OutputEncoding = [Text.Encoding]::UTF8; "$($d.DriveType) $($d.VolumeLabel)"`], { windowsHide: true, timeout: 15000 }, (_error, text) => done(String(text || '').trim()));
+});
+async function checkFolder(folder) {
+  // 업데이트할 때 설치 폴더는 통째로 지워지고 새로 만들어진다.
+  if (inside(dirname(process.execPath), folder)) throw new Error('프로그램이 설치된 폴더에는 자료를 둘 수 없습니다. 업데이트할 때 함께 지워집니다. 다른 폴더를 선택해 주세요.');
+  if (folder.startsWith('\\\\')) throw new Error('네트워크 공유 폴더에는 자료를 안전하게 보관할 수 없습니다. 이 PC의 디스크를 선택해 주세요.');
+  const drive = await driveOf(folder);
+  if (/^Network/.test(drive)) throw new Error('네트워크 드라이브에는 자료를 안전하게 보관할 수 없습니다. 이 PC의 디스크를 선택해 주세요.');
+  if (/^(Removable|CDRom)/.test(drive)) throw new Error('USB처럼 뺄 수 있는 디스크에는 자료를 둘 수 없습니다. 이 PC의 디스크를 선택해 주세요.');
+  if (/Google Drive|iCloud|Dropbox|OneDrive/i.test(drive) || /[\\/](OneDrive|Dropbox|Google ?Drive|Google 드라이브|내 드라이브|My Drive|iCloud ?Drive|네이버|MYBOX)/i.test(folder)) throw new Error('클라우드와 동기화되는 폴더에서는 자료가 깨질 수 있습니다. 다른 폴더를 선택해 주세요.');
+}
 
 function registerIpc() {
   handle('info', () => {
@@ -309,7 +335,7 @@ function registerIpc() {
   handle('folder', async (_value, owner) => {
     const { filePaths } = await dialog.showOpenDialog(owner, { title: '결재 자료를 보관할 폴더', properties: ['openDirectory', 'createDirectory'] });
     if (!filePaths[0]) return null;
-    if (risky(filePaths[0])) throw new Error(risky(filePaths[0]));
+    await checkFolder(filePaths[0]);
     return existsSync(join(filePaths[0], databaseName)) ? filePaths[0] : join(filePaths[0], '전자결재자료');
   });
   handle('backupFile', async (_value, owner) => {
@@ -320,12 +346,12 @@ function registerIpc() {
   });
   handle('host', async (value) => {
     const folder = value.folder ? resolve(value.folder) : join(userData, 'data');
-    if (risky(folder)) throw new Error(risky(folder));
+    await checkFolder(folder);
     if (value.backup) await restoreBackup(resolve(value.backup), folder);
     stopHost();
     config.set({ mode: 'host', folder, port: await pickPort(8787), lan: value.lan === true, host: null });
     setAutoStart(value.autoStart === true);
-    try { await runHost(false); } catch (error) { config.set({ mode: '' }); stopHost(); throw error; }
+    try { await runHost(false, true); } catch (error) { config.set({ mode: '' }); stopHost(); throw error; }
     hostError = '';
     changed();
     if (value.lan === true) showInfo();
@@ -359,6 +385,7 @@ function registerIpc() {
       if (value === true && host && config.get().lan) blocker = powerSaveBlocker.start('prevent-app-suspension');
     }
     if (name === 'lan' && config.get().mode === 'host') {
+      if (await composing()) throw new Error('작성 중인 문서를 먼저 저장해 주세요. 바꾸면 화면이 다시 열립니다.');
       config.set({ lan: value === true });
       stopHost();
       await runHost(false);
@@ -379,6 +406,20 @@ function registerIpc() {
     return reconnect();
   });
   handle('reset', resetMode);
+  // 자료를 열지 못할 때 같은 폴더에 백업을 되살린다. 문제가 생긴 파일은 지우지 않고 이름만 바꿔 남긴다.
+  handle('restore', async (_value, owner) => {
+    const { mode, folder } = config.get();
+    if (mode !== 'host' || host) throw new Error('자료가 열려 있을 때는 되살릴 수 없습니다.');
+    const { filePaths } = await dialog.showOpenDialog(owner, { title: '되살릴 백업 파일', defaultPath: join(folder, 'backups'), filters: [{ name: '전자결재 백업', extensions: ['sqlite'] }], properties: ['openFile'] });
+    if (!filePaths[0]) return false;
+    checkBackup(filePaths[0]);
+    if (dialog.showMessageBoxSync(owner, { type: 'warning', title, message: '이 백업으로 되살릴까요?', detail: '백업한 뒤에 작성한 문서는 들어 있지 않습니다. 지금 파일은 이름을 바꿔 그대로 남겨 둡니다.', buttons: ['취소', '되살리기'], defaultId: 0, cancelId: 0 }) !== 1) return false;
+    const mark = '.' + new Date().toISOString().replace(/\D/g, '').slice(0, 14) + '.old';
+    for (const suffix of ['', '-wal', '-shm']) if (existsSync(join(folder, databaseName + suffix))) renameSync(join(folder, databaseName + suffix), join(folder, databaseName + suffix + mark));
+    await restoreBackup(filePaths[0], folder);
+    await boot(false);
+    return Boolean(host);
+  });
   handle('update', () => updates?.state().phase === 'ready' ? installUpdate() : updates?.check());
 
   const fromApproval = (event) => win && event.sender === win.webContents && event.senderFrame === event.sender.mainFrame && Boolean(base) && event.senderFrame.url.startsWith(base + '/');
@@ -436,6 +477,7 @@ else {
     updates = await startUpdates({ onChange: changed, log }).catch((error) => { problem(error); return null; });
     paintTray();
     setInterval(() => updateWhenIdle().catch(problem), 10 * 60000).unref();
+    setInterval(() => watchHost().catch(problem), 60000).unref();
   });
 }
 function loadCurrent() { win.webContents.getURL().startsWith(base) ? win.webContents.reload() : reconnect(); }

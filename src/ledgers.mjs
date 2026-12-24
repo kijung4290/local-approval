@@ -77,11 +77,19 @@ export function ledgers(ctx) {
     if (kind === 'leaveCancel') {
       run('UPDATE leaves SET canceled_by = ? WHERE document_id = ?', doc.id, fields.leaveId);
       run('UPDATE absences SET canceled = ? WHERE document_id = ? AND canceled IS NULL', now(), fields.leaveId);
+      // 같은 날 다른 휴가·출장이 남아 있으면 그 문서의 대행자를 다시 등록한다.
+      const old = get('SELECT start, end FROM leaves WHERE document_id = ?', fields.leaveId);
+      all(`SELECT d.id, d.form, d.fields FROM documents d LEFT JOIN leaves l ON l.document_id = d.id WHERE d.author_id = ? AND d.status = 'approved' AND d.form IN ('leave', 'trip')
+        AND l.canceled_by IS NULL AND json_extract(d.fields, '$.start') <= ? AND json_extract(d.fields, '$.end') >= ? ORDER BY d.id`, doc.author_id, old.end, old.start)
+        .forEach((row) => cover(actor, { id: row.id, form: row.form, author_id: doc.author_id }, parse(row.fields, {})));
     }
     // 휴가·출장 문서에 업무 대행자를 적으면, 승인과 함께 그 기간의 대결자로 등록한다.
-    if (['leave', 'trip'].includes(kind) && fields.deputyId && ctx.user(fields.deputyId)?.active && fields.end >= today()) {
-      ctx.addAbsence(actor, { user_id: doc.author_id, start: fields.start, end: fields.end, deputy_id: fields.deputyId, reason: kind === 'leave' ? '휴가' : '출장' }, doc.id);
-    }
+    if (['leave', 'trip'].includes(kind)) cover(actor, doc, fields);
+  }
+
+  function cover(actor, doc, fields) {
+    if (!fields.deputyId || !ctx.user(fields.deputyId)?.active || !ctx.user(doc.author_id).active) return;
+    ctx.coverAbsence(actor, doc.id, doc.author_id, fields, doc.form === 'leave' ? '휴가' : '출장');
   }
 
   // 결재 중인 지출 금액도 함께 보여 줘서 이중으로 쓰는 일을 막는다.
@@ -168,7 +176,7 @@ export function ledgers(ctx) {
     return { balances, ledger };
   }
 
-  const myLeaves = (actor) => all('SELECT document_id AS id, kind, start, end, units / 2.0 AS days FROM leaves WHERE user_id = ? AND canceled_by IS NULL AND end >= ? ORDER BY start', actor.id, yearNow() + '-01-01');
+  const myLeaves = (actor) => all('SELECT document_id AS id, kind, start, end, units / 2.0 AS days FROM leaves WHERE user_id = ? AND canceled_by IS NULL AND end >= ? ORDER BY start', actor.id, yearNow() - 1 + '-01-01');
 
   function setGrant(actor, input) {
     rights(actor, ['admin', 'hr']);
@@ -198,7 +206,7 @@ export function ledgers(ctx) {
 
   const registers = {
     documents: "d.status = 'approved' AND d.form <> 'incoming'",
-    incoming: "d.form = 'incoming' AND d.status IN ('pending', 'approved')",
+    incoming: "d.form = 'incoming' AND d.number IS NOT NULL",
     outgoing: "d.form = 'outgoing' AND d.status = 'approved'",
     form: "d.form = $form AND d.status = 'approved'",
     expired: "d.status = 'approved' AND d.retention GLOB '[0-9]*' AND CAST(strftime('%Y', d.approved, '+9 hours') AS INTEGER) + CAST(d.retention AS INTEGER) < $year"
@@ -219,7 +227,7 @@ export function ledgers(ctx) {
       (SELECT COALESCE(s.actor_job, s.job) || ' ' || COALESCE(s.actor_name, s.name) || CASE WHEN s.delegated = 1 THEN ' (전결)' ELSE '' END FROM steps s
         WHERE s.document_id = d.id AND s.decision = 'approve' ORDER BY s.seq DESC LIMIT 1) AS signer,
       p.sealed, p.sealed_by, p.sent, p.method, p.note
-      ${ctx.sourceSql} LEFT JOIN dispatches p ON p.document_id = d.id WHERE ${ctx.participant} AND ${registers[kind]}${period} ORDER BY ${when}, d.id LIMIT 5000`, args);
+      ${ctx.sourceSql} LEFT JOIN dispatches p ON p.document_id = d.id WHERE (${ctx.participant}${kind === 'incoming' ? " OR $role IN ('admin', 'clerk')" : ''}) AND ${registers[kind]}${period} ORDER BY ${when}, d.id LIMIT 5000`, args);
     return rows.map((row) => {
       const until = /^\d+$/.test(row.retention) && row.approved ? Number(new Date(Date.parse(row.approved) + 9 * 3600000).toISOString().slice(0, 4)) + Number(row.retention) + '-12-31' : '';
       return { ...row, fields: parse(row.fields, {}), formName: ctx.forms()[row.form]?.name || row.form, retentionLabel: retentionLabel(row.retention), until };

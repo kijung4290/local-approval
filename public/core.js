@@ -5,7 +5,7 @@ export { day, esc, money, retentionLabel };
 export const root = document.querySelector('#app');
 export const dialog = document.querySelector('#modal');
 const toast = document.querySelector('#toast');
-export const state = { session: null, catalog: null, counts: {}, notices: { unread: 0, items: [] }, sequence: 0, dirty: false };
+export const state = { session: null, catalog: null, counts: {}, notices: { unread: 0, items: [] }, sequence: 0, dirty: false, hash: '' };
 // 설치형 앱에서 열었을 때만 있는 연결(PDF 저장, 창 띄우기). 브라우저에서는 없다.
 export const shell = window.approvalShell || null;
 
@@ -43,6 +43,10 @@ export async function api(path, method = 'GET', data) {
     throw new HttpError(0, '보관 PC에 연결할 수 없습니다. 보관 PC가 켜져 있는지, 같은 인터넷망인지 확인해 주세요.');
   }
   const json = await response.json();
+  if (response.status === 401 && state.session?.actor && path !== '/login') {
+    events.dispatchEvent(new Event('expired'));
+    throw new HttpError(401, '로그인 시간이 지났습니다. 다시 로그인한 뒤 한 번 더 눌러 주세요. 작성한 내용은 그대로 있습니다.');
+  }
   if (!response.ok) throw new HttpError(response.status, json.error || '요청을 처리할 수 없습니다.');
   return json;
 }
@@ -75,7 +79,6 @@ export function actionForm(form, callback) {
     } catch (error) {
       message.textContent = error.message;
       message.scrollIntoView({ block: 'nearest' });
-      if (error.status === 401 && user()) reload();
     } finally {
       delete form.dataset.busy;
       buttons.forEach((button) => { button.disabled = false; });

@@ -1,6 +1,6 @@
 import { BrowserWindow } from 'electron';
 import { readFileSync } from 'node:fs';
-import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { categories } from '../public/catalog.js';
@@ -60,6 +60,11 @@ export function startArchive({ store, folder, onProblem }) {
     } finally { working = false; }
   }
   const off = store.onCompleted(() => setImmediate(drain));
-  setTimeout(drain, 3000).unref();
+  // 지난번에 만들다가 꺼진 임시 파일이 있으면 치우고 이어서 만든다.
+  const begin = async () => {
+    for (const name of (await readdir(folder)).filter((item) => /^보관중-\d+\.html$/.test(item))) await unlink(join(folder, name));
+    await drain();
+  };
+  setTimeout(() => begin().catch(onProblem), 3000).unref();
   return { root, drain, stop() { stopped = true; off(); } };
 }

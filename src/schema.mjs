@@ -85,6 +85,8 @@ const steps = [
   ALTER TABLE documents ADD COLUMN author_name TEXT;
   ALTER TABLE documents ADD COLUMN author_department TEXT;
   ALTER TABLE documents ADD COLUMN author_job TEXT;
+  ALTER TABLE documents ADD COLUMN sign_id INTEGER;
+  UPDATE documents SET retention = CASE WHEN form IN ('plan', 'report', 'settlement', 'budgetChange') THEN '10' WHEN form = 'personnel' THEN '영구' ELSE '5' END;
   ALTER TABLE documents ADD COLUMN seal TEXT NOT NULL DEFAULT '';
   ALTER TABLE documents ADD COLUMN archived TEXT NOT NULL DEFAULT '';
   UPDATE documents SET (author_name, author_department, author_job) =
@@ -152,7 +154,7 @@ const steps = [
   CREATE TABLE folders (id INTEGER PRIMARY KEY, year INTEGER NOT NULL, name TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, UNIQUE(year, name));
   CREATE TABLE custom_forms (
     id INTEGER PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL, fields TEXT NOT NULL, retention TEXT NOT NULL,
-    active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL
+    active INTEGER NOT NULL DEFAULT 1, next_id INTEGER, created TEXT NOT NULL
   );
   CREATE TABLE notices (
     id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), document_id INTEGER REFERENCES documents(id),

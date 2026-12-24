@@ -78,6 +78,19 @@ export function editor(target, model) {
   area.innerHTML = toHtml(model?.length ? model : fromPlain(''));
   const run = (command, value) => { area.focus(); document.execCommand(command, false, value); };
   document.execCommand('defaultParagraphSeparator', false, 'p');
+  // 화면 보안 정책이 정렬용 style을 막으므로, 고른 문단과 칸에 정렬 클래스를 직접 붙인다.
+  const align = (value) => {
+    area.focus();
+    if (!area.querySelector('p,h3,td,th')) document.execCommand('formatBlock', false, 'p');
+    const selection = window.getSelection();
+    if (!selection.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    [...area.querySelectorAll('p,h3,td,th,div')].filter((node) => range.intersectsNode(node) && !node.querySelector('p,h3,div,table')).forEach((node) => {
+      node.classList.remove('align-center', 'align-right');
+      node.removeAttribute('align');
+      if (value) node.classList.add('align-' + value);
+    });
+  };
   const cellNow = () => { const node = window.getSelection()?.anchorNode; const element = node?.nodeType === 1 ? node : node?.parentElement; const cell = element?.closest('td,th'); return cell && area.contains(cell) ? cell : null; };
   const changed = () => { state.dirty = true; };
   const tableTools = {
@@ -92,6 +105,7 @@ export function editor(target, model) {
     if (!tool) return;
     if (tool === 'heading') run('formatBlock', document.queryCommandValue('formatBlock') === 'h3' ? 'p' : 'h3');
     else if (tool === 'table') run('insertHTML', '<table><tbody><tr>' + '<th><br></th>'.repeat(3) + '</tr>' + ('<tr>' + '<td><br></td>'.repeat(3) + '</tr>').repeat(2) + '</tbody></table><p><br></p>');
+    else if (tool.startsWith('justify')) align({ justifyCenter: 'center', justifyRight: 'right' }[tool]);
     else if (Object.hasOwn(tableTools, tool)) {
       const cell = cellNow();
       if (cell) tableTools[tool](cell);
@@ -111,7 +125,7 @@ export function editor(target, model) {
     run('insertText', text);
   });
   area.addEventListener('drop', (event) => event.preventDefault());
-  return { get: () => fromDom(area), set: (next) => { area.innerHTML = toHtml(next); } };
+  return { get: () => fromDom(area, true), set: (next) => { area.innerHTML = toHtml(next); } };
 }
 
 // 품목 내역표. 엑셀에서 여러 줄을 복사해 적요 칸에 붙여 넣으면 줄이 나뉘어 들어간다.
@@ -179,7 +193,10 @@ export const formCards = () => Object.entries(categories).map(([category, item])
 
 export async function compose(content, route) {
   const editing = route.page === 'edit';
-  if (!editing && (!Object.hasOwn(forms(), route.id || '') || forms()[route.id].active === false)) {
+  // 고친 양식의 옛 문서를 복사하면 지금 쓰는 새 양식으로 이어 준다.
+  let wanted = route.id || '';
+  while (forms()[wanted]?.active === false && forms()[wanted].next) wanted = forms()[wanted].next;
+  if (!editing && (!Object.hasOwn(forms(), wanted) || forms()[wanted].active === false)) {
     content.innerHTML = heading('새 기안', '업무에 맞는 문서 양식을 선택하세요. 필요한 양식은 관리자 설정에서 직접 만들 수 있습니다.') + formCards();
     return;
   }
@@ -188,14 +205,19 @@ export async function compose(content, route) {
   // 다른 문서를 바탕으로 쓰기: copy는 내용까지 가져오고, from은 품의 내용을 결의서로 옮기고 관련 문서로 잇는다.
   const sourceId = Number(route.query.copy || route.query.from) || 0;
   const source = !editing && sourceId ? await api('/documents/' + sourceId) : null;
-  const key = doc?.form || route.id;
+  const key = doc?.form || wanted;
   const form = forms()[key];
   const [people, budgets, rules, lines, leaves] = await Promise.all([api('/people'), api('/budgets'), api('/rules'), api('/lines'), key === 'leaveCancel' ? api('/leave/mine') : []]);
   const others = people.filter((person) => person.id !== user().id);
-  const rule = rules[key] || { steps: [], instruction: '' };
+  const rule = rules[key] || { steps: [], missing: [], instruction: '' };
   const first = doc || (source ? { ...source, title: route.query.copy ? source.title : source.title.replace(/(품의|신청)(서)?$/, '').trim() + ' ' + form.name, steps: route.query.copy ? source.steps : rule.steps, readers: [], links: route.query.from ? [source] : [] } : null);
-  const values = { ...first?.fields, ...(key === 'leaveCancel' && route.query.leave ? { leaveId: route.query.leave } : {}) };
-  if (!first && form.fields.some((item) => item.id === 'date')) values.date = state.session.today;
+  // 칸 구성이 바뀐 양식이면 이름과 종류가 같은 칸끼리만 값을 옮긴다.
+  const carried = source && route.query.copy && source.form !== key ? Object.fromEntries(form.fields.flatMap((item) => {
+    const old = source.formFields.find((entry) => entry.label === item.label && entry.type === item.type);
+    return old && source.fields[old.id] != null ? [[item.id, source.fields[old.id]]] : [];
+  })) : first?.fields;
+  const values = { ...carried, ...(key === 'leaveCancel' && route.query.leave ? { leaveId: route.query.leave } : {}) };
+  if ((!first || (route.query.from && !values.date)) && form.fields.some((item) => item.id === 'date')) values.date = state.session.today;
   let docId = doc?.id;
   let updated = doc?.updated;
   let attachments = doc?.attachments || [];
@@ -215,7 +237,7 @@ export async function compose(content, route) {
           ${panel('첨부파일', `<div class="panel-fields"><label class="drop">파일을 끌어다 놓거나 눌러서 고르세요<input name="files" type="file" multiple></label><small class="muted">파일당 ${limit.bytes / 1048576}MB, 문서당 ${limit.count}개까지</small><div id="files-list"></div></div>`)}
         </div>
         <div class="stack">
-          ${panel('결재선', `<div class="panel-fields"><p class="muted">위에서부터 차례로 처리합니다. 나란히 놓인 협조자는 동시에 검토합니다. 마지막은 결재여야 합니다.</p><div id="steps"></div>
+          ${panel('결재선', `<div class="panel-fields"><p class="muted">위에서부터 차례로 처리합니다. 나란히 놓인 협조자는 동시에 검토합니다. 마지막은 결재여야 합니다.</p><div id="line-warning"></div><div id="steps"></div>
             <div class="line-tools"><select id="saved-line" aria-label="저장한 결재선"></select><button type="button" class="button" id="save-line">저장</button></div></div>`)}
           ${panel('참조자', '<div class="panel-fields"><p class="muted">상신하면 바로 문서를 볼 수 있습니다.</p><div id="readers"></div></div>')}
           ${panel('관련 문서', '<div class="panel-fields"><p class="muted">연결한 문서는 이 문서의 결재자도 볼 수 있습니다.</p><div class="picker-input"><label><span class="sr-only">완료 문서 검색</span><input id="link-search" placeholder="완료 문서 제목·번호 검색"></label><button type="button" class="button" id="link-find">찾기</button></div><div id="link-results"></div><ul class="chip-list" id="links"></ul></div>')}
@@ -231,6 +253,13 @@ export async function compose(content, route) {
   const form$ = find('#compose');
   const body = editor(find('#editor'), first ? first.rich || fromPlain(first.body) : fromPlain(rule.instruction || form.template || ''));
   const steps = linePicker(find('#steps'), others, first ? first.steps : rule.steps);
+  // 사용 중지된 직원이 결재선에서 빠졌으면, 확인하기 전에는 상신하지 못하게 한다.
+  let missing = first ? first.steps.filter((step) => step.id !== user().id && !others.some((person) => person.id === step.id)).map((step) => step.name) : rule.missing || [];
+  const paintMissing = () => {
+    find('#line-warning').innerHTML = missing.length ? `<div class="notice rejected"><b>${esc(missing.join(', '))}</b> 님은 사용 중지되어 결재선에서 빠졌습니다. 대신할 결재자를 넣었는지 확인해 주세요. <button type="button" class="text-button">확인했습니다</button></div>` : '';
+    find('#line-warning button')?.addEventListener('click', () => { missing = []; paintMissing(); });
+  };
+  paintMissing();
   const readers = peoplePicker(find('#readers'), others, first?.readers?.map((row) => row.id));
   const amountInput = form$.elements.data_amount;
   const itemReaders = Object.fromEntries([...content.querySelectorAll('[data-items]')].map((box) => [box.dataset.items, itemsEditor(box, values[box.dataset.items], (sum) => {
@@ -246,7 +275,7 @@ export async function compose(content, route) {
   paintLines();
   saveLine.addEventListener('change', () => {
     const chosen = saveLine.value === 'rule' ? rule : saved.find((item) => item.id === Number(saveLine.value));
-    if (chosen) { steps.set(chosen.steps); state.dirty = true; }
+    if (chosen) { steps.set(chosen.steps); missing = chosen.missing || []; paintMissing(); state.dirty = true; }
     saveLine.value = '';
   });
   find('#save-line').addEventListener('click', () => {
@@ -318,6 +347,7 @@ export async function compose(content, route) {
   state.dirty = false;
   actionForm(form$, async (data, submitter) => {
     if (!data.title.trim()) { form$.elements.title.focus(); throw new Error('제목을 입력해 주세요.'); }
+    if (submitter?.value === 'submit' && missing.length) { find('#line-warning').scrollIntoView({ block: 'center' }); throw new Error('사용 중지된 결재자가 빠졌습니다. 결재선을 확인해 주세요.'); }
     const fields = Object.fromEntries(form.fields.map((item) => [item.id, itemReaders[item.id] ? itemReaders[item.id]() : data['data_' + item.id]]));
     const saving = await api('/documents' + (docId ? '/' + docId : ''), docId ? 'PUT' : 'POST', {
       form: key, title: data.title, rich: body.get(), fields, steps: steps.get(), readers: readers(), links: links.map((link) => link.id), updated,
@@ -325,7 +355,7 @@ export async function compose(content, route) {
     });
     docId = saving.id;
     updated = saving.updated;
-    if (!editing) history.replaceState(null, '', '#edit/' + docId);
+    if (!editing) { history.replaceState(null, '', '#edit/' + docId); state.hash = location.hash; }
     while (files.length) {
       attachments.push(await upload('/documents/' + docId + '/files', files[0], files[0].name));
       files.shift();

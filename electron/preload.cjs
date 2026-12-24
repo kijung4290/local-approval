@@ -5,7 +5,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 if (location.protocol === 'file:') {
   const call = (name) => (value) => ipcRenderer.invoke('setup:' + name, value);
   contextBridge.exposeInMainWorld('setup', {
-    ...Object.fromEntries(['info', 'find', 'probe', 'folder', 'backupFile', 'host', 'client', 'demo', 'firewall', 'option', 'open', 'backupNow', 'extraBackup', 'retry', 'reset', 'update'].map((name) => [name, call(name)])),
+    ...Object.fromEntries(['info', 'find', 'probe', 'folder', 'backupFile', 'host', 'client', 'demo', 'firewall', 'option', 'open', 'backupNow', 'extraBackup', 'retry', 'reset', 'restore', 'update'].map((name) => [name, call(name)])),
     onChange: (callback) => ipcRenderer.on('setup:change', () => callback())
   });
 } else {

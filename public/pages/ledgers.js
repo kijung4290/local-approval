@@ -137,14 +137,14 @@ export async function registerPage(content, route) {
   const activeYear = Number(route.query.year) || year();
   const form = Object.hasOwn(forms(), route.query.form || '') ? route.query.form : 'trip';
   const rows = await api('/register?' + qs({ kind: active, year: activeYear, form: active === 'form' ? form : '' }));
-  const link = (row) => '<a class="doc-link" href="' + href(row.id) + '">' + esc(row.title) + '</a>';
+  const link = (row) => !['pending', 'approved'].includes(row.status) ? esc(row.title) : '<a class="doc-link" href="' + href(row.id) + '">' + esc(row.title) + '</a>';
   const writer = (row) => esc(row.department + ' ' + row.author);
   // 머리글, 화면 칸, CSV 칸을 한 줄에 모아 화면과 파일이 늘 같은 순서가 되게 한다.
   const columns = {
     documents: [['등록번호', (row) => esc(row.number), (row) => row.number], ['등록일', (row) => day(row.approved), (row) => day(row.approved)], ['제목', link, (row) => row.title], ['양식', (row) => esc(row.formName), (row) => row.formName], ['기안자', writer, (row) => row.department + ' ' + row.author],
       ['결재권자', (row) => esc(row.signer), (row) => row.signer], ['보존기간', (row) => row.retentionLabel, (row) => row.retentionLabel], ['공개', (row) => row.disclosure, (row) => row.disclosure], ['문서철', (row) => esc(row.folder), (row) => row.folder]],
     incoming: [['접수번호', (row) => esc(row.number), (row) => row.number], ['접수일', (row) => day(row.submitted), (row) => day(row.submitted)], ['발신처', (row) => esc(row.fields.sender), (row) => row.fields.sender], ['원문 번호', (row) => esc(row.fields.reference), (row) => row.fields.reference], ['제목', link, (row) => row.title],
-      ['처리 담당', (row) => esc(row.fields.handler), (row) => row.fields.handler], ['처리 기한', (row) => day(row.fields.due), (row) => row.fields.due], ['상태', (row) => status(row.status), (row) => row.status === 'approved' ? '완료' : '진행']],
+      ['처리 담당', (row) => esc(row.fields.handler), (row) => row.fields.handler], ['처리 기한', (row) => day(row.fields.due), (row) => row.fields.due], ['상태', (row) => status(row.status), (row) => ({ approved: '완료', pending: '진행', rejected: '반려', recalled: '회수' })[row.status] || row.status]],
     outgoing: [['시행번호', (row) => esc(row.number), (row) => row.number], ['결재일', (row) => day(row.approved), (row) => day(row.approved)], ['수신', (row) => esc(row.fields.recipient), (row) => row.fields.recipient], ['제목', link, (row) => row.title], ['기안자', writer, (row) => row.department + ' ' + row.author],
       ['직인', (row) => row.sealed ? day(row.sealed) + ' ' + esc(row.sealed_by) : '—', (row) => row.sealed ? day(row.sealed) + ' ' + row.sealed_by : ''], ['발송', (row) => row.sent ? day(row.sent) + ' ' + esc(row.method) : '<b class="urgent-mark">발송 전</b>', (row) => row.sent ? row.sent + ' ' + row.method : ''], ['메모', (row) => esc(row.note), (row) => row.note]],
     form: [['문서번호', (row) => esc(row.number), (row) => row.number], ['결재일', (row) => day(row.approved), (row) => day(row.approved)], ['제목', link, (row) => row.title], ['기안자', writer, (row) => row.department + ' ' + row.author],

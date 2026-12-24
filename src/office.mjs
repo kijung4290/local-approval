@@ -20,7 +20,7 @@ export function office(ctx) {
   // 직접 만든 양식은 고치면 새 번호로 만들어, 이미 작성된 문서가 옛 칸 이름을 그대로 유지하게 한다.
   function forms() {
     formCache ||= { ...builtin, ...Object.fromEntries(all('SELECT * FROM custom_forms ORDER BY id').map((row) => [
-      'c' + row.id, { category: row.category, name: row.name, retention: row.retention, fields: parse(row.fields, []), custom: row.id, active: Boolean(row.active) }
+      'c' + row.id, { category: row.category, name: row.name, retention: row.retention, fields: parse(row.fields, []), custom: row.id, active: Boolean(row.active), next: row.next_id ? 'c' + row.next_id : '' }
     ])) };
     return formCache;
   }
@@ -46,8 +46,10 @@ export function office(ctx) {
       }
       const id = Number(run('INSERT INTO custom_forms(name, category, fields, retention, created) VALUES(?, ?, ?, ?, ?)', name, category, JSON.stringify(fields), retention, now()).lastInsertRowid);
       if (input.id) {
-        run('UPDATE OR REPLACE rules SET form = ? WHERE form = ?', 'c' + id, 'c' + input.id);
-        run('UPDATE delegations SET form = ? WHERE form = ?', 'c' + id, 'c' + input.id);
+        // 이미 쓴 문서도 옛 양식의 결재 규칙을 계속 따르도록, 옮기지 않고 복사한다.
+        run('UPDATE custom_forms SET next_id = ? WHERE id = ?', id, Number(input.id));
+        run('INSERT INTO rules(form, instruction, approvers, final) SELECT ?, instruction, approvers, final FROM rules WHERE form = ?', 'c' + id, 'c' + input.id);
+        run('INSERT INTO delegations(form, position, max_amount) SELECT ?, position, max_amount FROM delegations WHERE form = ?', 'c' + id, 'c' + input.id);
       }
       formCache = null;
       event(actor, input.id ? '양식 수정' : '양식 추가', name);
@@ -118,6 +120,13 @@ export function office(ctx) {
     });
   }
 
+  // 전결 한도와 견줄 금액: 금액 칸(없으면 첫 번째 금액 종류 칸). 금액 칸이 없는 양식은 한도를 따지지 않는다.
+  function amountOf(form, fields) {
+    const list = forms()[form]?.fields || [];
+    const field = list.find((item) => item.id === 'amount') || list.find((item) => item.type === 'money');
+    return field ? fields[field.id] ?? 0 : 0;
+  }
+
   // 금액 칸이 있는 문서에 한도가 정해져 있으면 그 금액까지만 전결할 수 있다.
   function mayDelegate(form, position, amount) {
     const row = get('SELECT max_amount FROM delegations WHERE form = ? AND position = ?', form, position);
@@ -125,9 +134,10 @@ export function office(ctx) {
   }
 
   // 기안자가 동료끼리만 결재선을 짜서 끝내지 못하게, 마지막 결재자의 직위를 확인한다. 전결권자는 규정 한도 안에서 허용한다.
-  function checkFinal(form, position, amount) {
+  function checkFinal(form, position, amount, author) {
     const needed = get('SELECT final FROM rules WHERE form = ?', form)?.final || options().finalPosition;
-    if (!needed || position === needed || mayDelegate(form, position, amount)) return;
+    // 그 직위에 있는 사람이 직접 기안하면 자기보다 위의 결재자가 없으므로 따지지 않는다.
+    if (!needed || author === needed || position === needed || mayDelegate(form, position, amount)) return;
     throw new Problem('이 문서의 마지막 결재자는 ' + needed + '이거나 위임전결 규정에 있는 직위여야 합니다.');
   }
 
@@ -147,7 +157,7 @@ export function office(ctx) {
   }
 
   function rules() {
-    return Object.fromEntries(all('SELECT * FROM rules').map((row) => [row.form, { instruction: row.instruction, final: row.final, steps: ctx.usableSteps(row.approvers) }]));
+    return Object.fromEntries(all('SELECT * FROM rules').map((row) => [row.form, { instruction: row.instruction, final: row.final, ...ctx.usableSteps(row.approvers) }]));
   }
 
   function setRule(actor, input) {
@@ -190,13 +200,15 @@ export function office(ctx) {
       const note = text(input.note, '메모', 300, false);
       run(`INSERT INTO dispatches(document_id, sent, method, note, sent_by) VALUES(?, ?, ?, ?, ?)
         ON CONFLICT(document_id) DO UPDATE SET sent = excluded.sent, method = excluded.method, note = excluded.note, sent_by = excluded.sent_by`, id, sent, method, note, actor.name);
+      run("UPDATE documents SET archived = '' WHERE id = ?", id);
       event(actor, '발송 처리', [sent, method, note].filter(Boolean).join(' · '), id);
+      ctx.touched();
       return { ok: true };
     });
   }
 
   return {
-    org, options, orgInfo, sealImage, forms, saveForm, hideForm, saveOffice, saveOptions, listDelegations, saveDelegation, removeDelegation, mayDelegate, checkFinal,
+    org, options, orgInfo, sealImage, forms, saveForm, hideForm, saveOffice, saveOptions, listDelegations, saveDelegation, removeDelegation, amountOf, mayDelegate, checkFinal,
     listFolders, saveFolder, rules, setRule, sealDocument, sendDocument,
     catalog: () => ({ forms: forms(), folders: listFolders(), stepKinds, year: yearNow() }),
     audit(actor, page) {

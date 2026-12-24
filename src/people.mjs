@@ -3,7 +3,7 @@ import { roles, stepKinds } from '../public/catalog.js';
 import { Problem, date, halfUnits, integer, now, parse, passwordHash, passwordMatches, pick, randomPassword, sha256, sniffImage, text, today } from './util.mjs';
 
 const publicUser = 'id, username, name, department, position, role, active, hired, annual_units, must_change, sign_id';
-const sessionHours = 10;
+const sessionHours = 12;
 const firstDays = 14;
 
 export function people(ctx) {
@@ -101,6 +101,12 @@ export function people(ctx) {
     return actor?.active ? actor : null;
   }
 
+  // 쓰고 있는 동안에는 로그인이 끊기지 않게 늘려 준다. 한 시간 안에 이미 늘렸으면 그대로 둔다.
+  function touchSession(token) {
+    const until = Date.now() + sessionHours * 3600000;
+    return run('UPDATE sessions SET expires = ? WHERE token = ? AND expires < ?', until, sha256(token), until - 3600000).changes > 0;
+  }
+
   function changePassword(actor, input) {
     return atomic(() => {
       if (!checkPassword(actor, input.current)) throw new Problem('현재 비밀번호를 확인해 주세요.');
@@ -127,9 +133,13 @@ export function people(ctx) {
     return rows.map((step, index) => ({ id: ids[index], kind: pick(step.kind, Object.keys(stepKinds), '결재 구분') }));
   }
 
-  // 사용 중지된 직원이 섞인 저장 결재선은 그 사람만 빼고 보여 준다.
-  const usableSteps = (value) => parse(value, []).map((step) => typeof step === 'number' ? { id: step, kind: 'approve' } : step).filter((step) => user(step.id)?.active);
-  const listLines = (actor) => all('SELECT id, name, steps FROM lines WHERE user_id = ? ORDER BY name', actor.id).map((row) => ({ ...row, steps: usableSteps(row.steps) }));
+  // 누가 빠졌는지도 함께 알려 줘서, 결재선이 말없이 짧아지지 않게 한다.
+  function usableSteps(value) {
+    const steps = parse(value, []).map((step) => typeof step === 'number' ? { id: step, kind: 'approve' } : step);
+    const gone = steps.filter((step) => !user(step.id)?.active);
+    return { steps: steps.filter((step) => !gone.includes(step)), missing: gone.map((step) => user(step.id)?.name || '알 수 없는 직원') };
+  }
+  const listLines = (actor) => all('SELECT id, name, steps FROM lines WHERE user_id = ? ORDER BY name', actor.id).map((row) => ({ ...row, ...usableSteps(row.steps) }));
 
   function saveLine(actor, input) {
     return atomic(() => {
@@ -152,6 +162,19 @@ export function people(ctx) {
     FROM absences a JOIN users u ON u.id = a.user_id JOIN users p ON p.id = a.deputy_id`;
   const absentNow = (id) => get(absenceView + ' WHERE a.user_id = ? AND a.canceled IS NULL AND a.start <= ? AND a.end >= ? LIMIT 1', id, today(), today());
 
+  // 휴가·출장 기간 가운데 이미 다른 부재가 등록된 날은 빼고, 비어 있는 날만 묶어서 등록한다.
+  function coverAbsence(actor, documentId, userId, { start, end, deputyId }, reason) {
+    const free = [];
+    for (let time = Date.parse(start); time <= Date.parse(end); time += 86400000) {
+      const day = new Date(time).toISOString().slice(0, 10);
+      if (day < today() || get('SELECT 1 FROM absences WHERE user_id = ? AND canceled IS NULL AND start <= ? AND end >= ?', userId, day, day)) continue;
+      const last = free.at(-1);
+      if (last && Date.parse(last.end) + 86400000 === time) last.end = day;
+      else free.push({ start: day, end: day });
+    }
+    free.forEach((range) => addAbsence(actor, { user_id: userId, ...range, deputy_id: deputyId, reason }, documentId));
+  }
+
   function addAbsence(actor, input, documentId = null) {
     const owner = input.user_id ? integer(input.user_id, '직원') : actor.id;
     if (owner !== actor.id && !documentId) rights(actor, ['admin', 'hr']);
@@ -168,7 +191,6 @@ export function people(ctx) {
     const reason = text(input.reason, '사유', 100, false);
     return atomic(() => {
       if (get('SELECT 1 FROM absences WHERE user_id = ? AND canceled IS NULL AND start <= ? AND end >= ?', owner, end, start)) {
-        if (documentId) return { ok: false };
         throw new Problem('같은 기간에 이미 등록된 부재가 있습니다.', 409);
       }
       run('INSERT INTO absences(user_id, start, end, deputy_id, reason, document_id, created) VALUES(?, ?, ?, ?, ?, ?, ?)', owner, start, end, deputy.id, reason, documentId, now());
@@ -215,8 +237,8 @@ export function people(ctx) {
   }
 
   return {
-    user, setUser, setup, importUsers, login, checkPassword, issueSession, actorFor, changePassword, activeIds, cleanSteps, usableSteps,
-    listLines, saveLine, removeLine, absentNow, addAbsence, cancelAbsence, listAbsences, saveImage, clearSign,
+    user, setUser, setup, importUsers, login, checkPassword, issueSession, actorFor, touchSession, changePassword, activeIds, cleanSteps, usableSteps,
+    listLines, saveLine, removeLine, absentNow, addAbsence, coverAbsence, cancelAbsence, listAbsences, saveImage, clearSign,
     needsSetup: () => !get('SELECT id FROM users LIMIT 1'),
     signOut: (token) => run('DELETE FROM sessions WHERE token = ?', sha256(token || '')),
     employees() {

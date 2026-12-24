@@ -75,12 +75,13 @@ export function toHtml(model, ending = '') {
 const blockTags = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL', 'TABLE', 'SECTION', 'ARTICLE', 'BLOCKQUOTE', 'PRE', 'FORM', 'CENTER']);
 const skipTags = new Set(['STYLE', 'SCRIPT', 'META', 'LINK', 'TITLE', 'HEAD', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'OBJECT', 'IFRAME', 'XML']);
 
-function inline(node, marks, out) {
+// keep: 편집기에서 읽을 때는 사용자가 넣은 빈칸(들여쓰기)을 그대로 지킨다. 붙여 넣은 HTML은 줄바꿈 공백을 정리한다.
+function inline(node, marks, out, keep = false) {
   for (const child of node.childNodes) {
     if (child.nodeType === 3) {
-      const value = child.data.replace(/[\r\n\t ]+/g, ' ').replaceAll('\u200b', '');
+      const value = (keep ? child.data.replaceAll('\u00a0', ' ') : child.data.replace(/[\r\n\t ]+/g, ' ')).replaceAll('\u200b', '');
       if (value) out.push({ s: value, ...marks });
-    } else if (child.nodeType === 1 && !skipTags.has(child.tagName.toUpperCase())) {
+    } else if (child.nodeType === 1 && !skipTags.has(child.tagName.toUpperCase()) && !(node.tagName === 'LI' && /^(UL|OL)$/.test(child.tagName))) {
       if (child.tagName === 'BR') { out.push({ s: '\n' }); continue; }
       const css = child.getAttribute?.('data-css') || '';
       const next = { ...marks };
@@ -89,13 +90,13 @@ function inline(node, marks, out) {
       if (child.tagName === 'U' || /text-decoration[^;]*underline/i.test(css)) next.u = 1;
       const breaks = blockTags.has(child.tagName) && out.length && !out.at(-1).s.endsWith('\n');
       if (breaks) out.push({ s: '\n' });
-      inline(child, next, out);
+      inline(child, next, out, keep);
     }
   }
   return out;
 }
 
-function tidy(list) {
+function tidy(list, keep = false) {
   const merged = [];
   for (const run of list) {
     const before = merged.at(-1);
@@ -103,8 +104,8 @@ function tidy(list) {
     else merged.push({ ...run });
   }
   if (merged.length) {
-    merged[0].s = merged[0].s.replace(/^[ \n]+/, '');
-    merged.at(-1).s = merged.at(-1).s.replace(/[ \n]+$/, '');
+    merged[0].s = merged[0].s.replace(keep ? /^\n+/ : /^[ \n]+/, '');
+    merged.at(-1).s = merged.at(-1).s.replace(keep ? /\n+$/ : /[ \n]+$/, '');
   }
   return merged.filter((run) => run.s);
 }
@@ -117,11 +118,12 @@ const alignOf = (node) => {
 // 화면 보안 정책이 style 속성을 막으므로, 꾸밈 정보만 읽을 수 있게 다른 이름으로 바꿔 읽는다.
 export const fromHtml = (html) => fromDom(new DOMParser().parseFromString(html.replace(/<[^>]+>/g, (tag) => tag.replace(/\sstyle\s*=/gi, ' data-css=')), 'text/html').body);
 
-export function fromDom(root) {
+export function fromDom(root, keep = false) {
   const model = [];
+  const read = (node) => tidy(inline(node, {}, [], keep), keep);
   let loose = [];
   const flush = () => {
-    const joined = tidy(loose);
+    const joined = tidy(loose, keep);
     if (joined.length) model.push({ t: 'p', r: joined });
     loose = [];
   };
@@ -129,7 +131,7 @@ export function fromDom(root) {
     for (const child of node.childNodes) {
       if (child.nodeType === 3 || (child.nodeType === 1 && !blockTags.has(child.tagName.toUpperCase()) && !child.querySelector?.('table,p,ul,ol,div'))) {
         if (child.nodeType === 1 && skipTags.has(child.tagName.toUpperCase())) continue;
-        inline({ childNodes: [child] }, {}, loose);
+        inline({ childNodes: [child] }, {}, loose, keep);
         continue;
       }
       if (child.nodeType !== 1 || skipTags.has(child.tagName.toUpperCase())) continue;
@@ -137,15 +139,15 @@ export function fromDom(root) {
       const tag = child.tagName;
       if (tag === 'TABLE') {
         const rows = [...child.rows].map((row) => [...row.cells].map((cell) => ({
-          r: tidy(inline(cell, {}, [])), ...(cell.tagName === 'TH' ? { h: 1 } : {}), ...alignOf(cell),
+          r: read(cell), ...(cell.tagName === 'TH' ? { h: 1 } : {}), ...alignOf(cell),
           ...(cell.colSpan > 1 ? { cs: cell.colSpan } : {}), ...(cell.rowSpan > 1 ? { rs: cell.rowSpan } : {})
         }))).filter((row) => row.length);
         if (rows.length) model.push({ t: 'table', rows });
       } else if (tag === 'UL' || tag === 'OL') {
-        const list = [...child.querySelectorAll('li')].map((item) => tidy(inline(item, {}, [])));
+        const list = [...child.querySelectorAll('li')].map(read);
         if (list.length) model.push({ t: tag.toLowerCase(), items: list });
       } else if (child.querySelector('table,ul,ol,p,div,h1,h2,h3,h4')) visit(child);
-      else model.push({ t: /^H[1-6]$/.test(tag) ? 'h' : 'p', ...alignOf(child), r: tidy(inline(child, {}, [])).map((run) => /^H/.test(tag) ? { ...run, b: undefined } : run) });
+      else model.push({ t: /^H[1-6]$/.test(tag) ? 'h' : 'p', ...alignOf(child), r: read(child).map((run) => /^H/.test(tag) ? { ...run, b: undefined } : run) });
     }
     flush();
   };

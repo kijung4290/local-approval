@@ -166,9 +166,38 @@ function listen() {
       if (['home', 'list'].includes(getRoute().page) && !dialog.open && !document.activeElement?.closest('.filters') && !root.querySelector('[data-pick]:checked')) await render(true);
     } catch { /* 다음 알림이나 화면 이동 때 다시 불러온다. */ }
   };
-  stream.onerror = () => { if (stream?.readyState === EventSource.CLOSED) { stopListening(); setTimeout(() => { if (user()) renderSession(true); }, 5000); } };
+  // 연결이 거절되면 로그인이 끝난 것인지 확인한다. 화면은 그대로 두어 작성 중인 글을 지킨다.
+  stream.onerror = () => {
+    if (stream?.readyState !== EventSource.CLOSED) return;
+    stopListening();
+    setTimeout(() => { if (user()) updateBadges().then(listen).catch(() => { if (!relogin.open) setTimeout(listen, 15000); }); }, 3000);
+  };
 }
 function stopListening() { stream?.close(); stream = null; }
+
+// 로그인이 끝나면 지금 화면을 지우지 않고 위에 로그인 창을 띄운다.
+const relogin = document.querySelector('#relogin');
+function expired() {
+  if (relogin.open || !user()) return;
+  stopListening();
+  const { username, name, id } = user();
+  relogin.innerHTML = `<div class="modal-head"><h2>다시 로그인해 주세요</h2></div><form class="dialog-form"><p class="muted">로그인 시간이 지났습니다. 지금 화면과 작성한 내용은 그대로 있습니다.</p><p><b>${esc(name)}</b> (${esc(username)})</p>
+    <input type="text" name="username" autocomplete="username" value="${esc(username)}" hidden><label>비밀번호<input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>${err}<div class="form-actions"><button type="button" class="button" data-other>다른 계정으로 로그인</button><button type="submit" class="button primary">로그인</button></div></form>`;
+  relogin.querySelector('[data-other]').addEventListener('click', () => { relogin.close(); state.dirty = false; renderSession(); });
+  actionForm(relogin.querySelector('form'), async (data) => {
+    const session = await api('/login', 'POST', data);
+    if (session.actor.id !== id) { location.reload(); return; }
+    state.session = session;
+    relogin.close();
+    if (state.dirty || root.querySelector('#compose')) await updateBadges().then(listen);
+    else await render();
+  });
+  relogin.showModal();
+  if ('Notification' in window && Notification.permission === 'granted' && !document.hasFocus()) {
+    new Notification('전자결재', { body: '로그인 시간이 지나 결재 알림이 멈췄습니다. 다시 로그인해 주세요.', tag: 'approval-login' }).onclick = () => { window.focus(); desktop?.show?.(); };
+  }
+}
+relogin.addEventListener('cancel', (event) => event.preventDefault());
 
 function announce(fresh) {
   const [first] = fresh;
@@ -188,7 +217,7 @@ const titles = { home: '업무 대시보드', new: '새 기안', edit: '기안 �
 
 async function render(quiet = false) {
   const sequence = ++state.sequence;
-  if (!user()) { stopListening(); state.dirty = false; return auth(); }
+  if (!user()) { stopListening(); state.dirty = false; if (relogin.open) relogin.close(); return auth(); }
   if (user().must_change) return firstPassword();
   if (!quiet && dialog.open) dialog.close();
   const route = getRoute();
@@ -199,7 +228,6 @@ async function render(quiet = false) {
   try {
     if (!state.catalog) state.catalog = await api('/catalog');
   } catch (error) {
-    if (error.status === 401) return renderSession();
     root.innerHTML = '<main class="initial">' + esc(error.message) + '</main>';
     return undefined;
   }
@@ -214,7 +242,6 @@ async function render(quiet = false) {
     if (quiet) window.scrollTo(0, scroll);
   } catch (error) {
     if (state.sequence !== sequence) return undefined;
-    if (error.status === 401) return renderSession();
     content.innerHTML = heading('문제를 확인해 주세요', error.message, '<a class="button" href="#home">대시보드로</a>');
   }
   content.setAttribute('aria-busy', 'false');
@@ -232,15 +259,22 @@ async function renderSession(quiet = false) {
   }
 }
 
-// 쓰던 글이 있으면 다른 화면으로 가기 전에 한 번 물어본다.
-document.addEventListener('click', (event) => {
-  const link = event.target.closest?.('a[href^="#"]');
-  if (!link || !state.dirty) return;
-  if (window.confirm('저장하지 않은 내용이 있습니다. 화면을 옮길까요?')) state.dirty = false;
-  else event.preventDefault();
-}, true);
 window.addEventListener('beforeunload', (event) => { if (state.dirty) event.preventDefault(); });
-window.addEventListener('hashchange', () => { if (state.session) render(); });
+// 메뉴, 알림, 뒤로 가기 가운데 무엇으로 옮기든 쓰던 글이 있으면 한 번 물어본다.
+let staying = false;
+state.hash = location.hash;
+window.addEventListener('hashchange', () => {
+  if (staying) { staying = false; return; }
+  if (state.dirty && !window.confirm('저장하지 않은 내용이 있습니다. 화면을 옮길까요?')) {
+    staying = true;
+    location.hash = state.hash;
+    return;
+  }
+  state.dirty = false;
+  state.hash = location.hash;
+  if (state.session) render();
+});
+events.addEventListener('expired', expired);
 events.addEventListener('refresh', () => render());
 events.addEventListener('session', () => renderSession());
 renderSession();
